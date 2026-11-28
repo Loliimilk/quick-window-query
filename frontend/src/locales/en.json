@@ -2,7 +2,7 @@
   "navigation": {
     "home": "Home",
     "notes": "Notes",
-    "dictionary": "Dictionary",
+    "dictionary": "Reference",
     "settings": "Settings"
   },
   "pages": {
@@ -26,17 +26,53 @@
     },
     "settings": {
       "title": "Settings",
+      "generalSection": "General",
       "status": "Local configuration",
-      "reset": "Reset",
-      "interfaceLanguage": "Interface language",
+      "interfaceLanguage": "Language",
       "currentLanguage": "Current language",
       "russian": "Русский",
       "english": "English",
-      "translationMode": "Translation method",
+      "translationMode": "Translation",
       "translatorEngine": "Translator",
       "localEndpoint": "Local endpoint",
       "localModel": "Local model",
       "captureInterval": "Frame interval",
+      "captureMaxSpeed": "No delay",
+      "captureSeconds": "{{count}} s",
+      "secondsShort": "s",
+      "captureQuickValues": "Quick interval values",
+      "captureMaxSpeedHint": "No extra wait between recognition requests.",
+      "captureSyncError": "Saved locally, but the capture service could not be reached.",
+      "gib": "GB",
+      "hardware": {
+        "title": "Computer",
+        "chooseButton": "Auto-select",
+        "scanning": "Checking…",
+        "error": "Service unavailable. Start the app and try again.",
+        "staleData": "Showing saved details.",
+        "ram": "System memory",
+        "gpu": "Graphics card",
+        "cpu": "Processor",
+        "cores": "cores",
+        "threads": "threads",
+        "totalVram": "Total video memory",
+        "unknown": "Unknown",
+        "lastChecked": "Checked {{date}}",
+        "usable": "Memory considered: about {{value}} GB",
+        "notChecked": "No details",
+        "noModelFitsHint": "No suitable model found.",
+        "fit": {
+          "ideal": "Good fit",
+          "borderline": "50/50",
+          "insufficient": "Not suitable",
+          "unchecked": "Not checked"
+        },
+        "estimateNote": "Uses total RAM, NVIDIA memory and CPU threads. Speed is not measured.",
+        "applied": "Selected {{model}}.",
+        "scanComplete": "Check complete.",
+        "integrationNote": "Local run unavailable.",
+        "ramShort": "RAM"
+      },
       "captureIdleInterval": "Idle polling",
       "captureRetryInterval": "Retry delay",
       "captureSkipUnchanged": "Skip unchanged frames",
@@ -51,7 +87,7 @@
       "sections": {
         "interface": {
           "eyebrow": "App",
-          "title": "Interface"
+          "title": "Application"
         },
         "translation": {
           "eyebrow": "Text",
@@ -59,7 +95,7 @@
         },
         "llm": {
           "eyebrow": "Reasoning",
-          "title": "LLM"
+          "title": "Model"
         },
         "capture": {
           "eyebrow": "Screen",

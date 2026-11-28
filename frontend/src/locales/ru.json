@@ -2,7 +2,7 @@
   "navigation": {
     "home": "Главная",
     "notes": "Заметки",
-    "dictionary": "Словарь",
+    "dictionary": "Справочник",
     "settings": "Настройки"
   },
   "pages": {
@@ -26,17 +26,53 @@
     },
     "settings": {
       "title": "Настройки",
+      "generalSection": "Основное",
       "status": "Локальная конфигурация",
-      "reset": "Сбросить",
-      "interfaceLanguage": "Язык интерфейса",
+      "interfaceLanguage": "Язык",
       "currentLanguage": "Текущий язык",
       "russian": "Русский",
       "english": "English",
-      "translationMode": "Способ перевода",
+      "translationMode": "Перевод",
       "translatorEngine": "Переводчик",
       "localEndpoint": "Локальный endpoint",
       "localModel": "Локальная модель",
       "captureInterval": "Интервал снимков",
+      "captureMaxSpeed": "Без задержки",
+      "captureSeconds": "{{count}} с",
+      "secondsShort": "с",
+      "captureQuickValues": "Быстрые значения интервала",
+      "captureMaxSpeedHint": "Без дополнительной паузы между распознаваниями.",
+      "captureSyncError": "Настройка сохранена, но сервис захвата недоступен.",
+      "gib": "ГБ",
+      "hardware": {
+        "title": "Компьютер",
+        "chooseButton": "Подобрать",
+        "scanning": "Проверка…",
+        "error": "Сервис недоступен. Запустите приложение и попробуйте ещё раз.",
+        "staleData": "Показаны сохранённые данные.",
+        "ram": "Оперативная память",
+        "gpu": "Видеокарта",
+        "cpu": "Процессор",
+        "cores": "ядер",
+        "threads": "потоков",
+        "totalVram": "Видеопамять всего",
+        "unknown": "Не определено",
+        "lastChecked": "Проверено {{date}}",
+        "usable": "Объём для оценки: ~{{value}} ГБ",
+        "notChecked": "Нет данных",
+        "noModelFitsHint": "Нет подходящей модели.",
+        "fit": {
+          "ideal": "Подходит",
+          "borderline": "50/50",
+          "insufficient": "Не подходит",
+          "unchecked": "Не проверено"
+        },
+        "estimateNote": "Учитываются общий объём ОЗУ, память NVIDIA и потоки CPU. Скорость не проверялась.",
+        "applied": "Выбрана {{model}}.",
+        "scanComplete": "Проверка готова.",
+        "integrationNote": "Локальный запуск недоступен.",
+        "ramShort": "ОЗУ"
+      },
       "captureIdleInterval": "Опрос без окна",
       "captureRetryInterval": "Задержка повтора",
       "captureSkipUnchanged": "Пропускать неизмененные кадры",
@@ -51,7 +87,7 @@
       "sections": {
         "interface": {
           "eyebrow": "Приложение",
-          "title": "Интерфейс"
+          "title": "Приложение"
         },
         "translation": {
           "eyebrow": "Текст",
