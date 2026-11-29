@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   createManualNote,
   createPhraseNote,
@@ -8,91 +8,83 @@ import {
 
 export function useNotes() {
   const [notes, setNotes] = useState(() => readNotes())
+  const notesRef = useRef(notes)
+  const [saveError, setSaveError] = useState(false)
 
-  const commitNotes = (getNextNotes) => {
-    setNotes(currentNotes => {
-      const nextNotes = getNextNotes(currentNotes)
+  const commitNotes = useCallback(getNextNotes => {
+    const nextNotes = getNextNotes(notesRef.current)
+    notesRef.current = nextNotes
+    setNotes(nextNotes)
+    setSaveError(!writeNotes(nextNotes))
+  }, [])
 
-      writeNotes(nextNotes)
-      return nextNotes
-    })
-  }
+  const handleAddPhraseToNotes = useCallback(sentence => {
+    const phraseNote = createPhraseNote(sentence)
+    const existingNote = notes.find(note =>
+      note.source === phraseNote.source && note.sourceId === phraseNote.sourceId
+    )
 
-  const handleAddPhraseToNotes = (sentence) => {
     commitNotes(currentNotes => {
-      const phraseNote = createPhraseNote(sentence)
-      const existingNote = currentNotes.find(note =>
-        note.source === phraseNote.source && note.sourceId === phraseNote.sourceId
-      )
-
       if (existingNote) {
-        return currentNotes.map(note =>
-          note.id === existingNote.id
-            ? {
-              ...note,
-              phrase: phraseNote.phrase,
-              translation: phraseNote.translation,
-              explanations: phraseNote.explanations,
-              updatedAt: phraseNote.updatedAt
-            }
-            : note
+        return currentNotes.map(note => note.id === existingNote.id
+          ? {
+            ...note,
+            phrase: phraseNote.phrase,
+            translation: phraseNote.translation,
+            explanations: phraseNote.explanations,
+            updatedAt: phraseNote.updatedAt
+          }
+          : note
         )
       }
 
       return [phraseNote, ...currentNotes]
     })
-  }
 
-  const handleCreateNote = (text) => {
-    commitNotes(currentNotes => [createManualNote(text), ...currentNotes])
-  }
+    return existingNote?.id ?? phraseNote.id
+  }, [commitNotes, notes])
 
-  const handleUpdateNote = (id, patch) => {
-    commitNotes(currentNotes =>
-      currentNotes.map(note =>
-        note.id === id
-          ? { ...note, ...patch, updatedAt: new Date().toISOString() }
-          : note
-      )
-    )
-  }
+  const handleCreateNote = useCallback((text = '', title = '') => {
+    const note = createManualNote(text, title)
+    commitNotes(currentNotes => [note, ...currentNotes])
+    return note.id
+  }, [commitNotes])
 
-  const handleDeleteNote = (id) => {
+  const handleUpdateNote = useCallback((id, patch) => {
+    commitNotes(currentNotes => currentNotes.map(note => note.id === id
+      ? { ...note, ...patch, updatedAt: new Date().toISOString() }
+      : note
+    ))
+  }, [commitNotes])
+
+  const handleDeleteNote = useCallback(id => {
     commitNotes(currentNotes => currentNotes.filter(note => note.id !== id))
-  }
+  }, [commitNotes])
 
-  const handleReorderNote = (draggedId, targetId, placement = 'before') => {
-    if (!draggedId || !targetId || draggedId === targetId) {
-      return
-    }
+  const handleReorderNote = useCallback((draggedId, targetId, placement = 'before') => {
+    if (!draggedId || !targetId || draggedId === targetId) return
 
     commitNotes(currentNotes => {
       const draggedIndex = currentNotes.findIndex(note => note.id === draggedId)
-
-      if (draggedIndex === -1) {
-        return currentNotes
-      }
+      if (draggedIndex === -1) return currentNotes
 
       const draggedNote = currentNotes[draggedIndex]
       const notesWithoutDragged = currentNotes.filter(note => note.id !== draggedId)
       const targetIndex = notesWithoutDragged.findIndex(note => note.id === targetId)
-
-      if (targetIndex === -1) {
-        return currentNotes
-      }
+      if (targetIndex === -1) return currentNotes
 
       const insertIndex = placement === 'after' ? targetIndex + 1 : targetIndex
-
       return [
         ...notesWithoutDragged.slice(0, insertIndex),
         draggedNote,
         ...notesWithoutDragged.slice(insertIndex)
       ]
     })
-  }
+  }, [commitNotes])
 
   return {
     notes,
+    saveError,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,

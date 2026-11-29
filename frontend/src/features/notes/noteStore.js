@@ -55,6 +55,7 @@ function normalizeNote(note) {
     id: String(note.id),
     source: typeof note.source === 'string' ? note.source : 'manual',
     sourceId: note.sourceId == null ? null : String(note.sourceId),
+    title: typeof note.title === 'string' ? note.title : '',
     phrase: typeof note.phrase === 'string' ? note.phrase : '',
     parts: Array.isArray(note.parts)
       ? note.parts.map(normalizePart).filter(Boolean)
@@ -88,13 +89,14 @@ export function readNotes() {
 
 export function writeNotes(notes) {
   if (typeof window === 'undefined') {
-    return
+    return false
   }
 
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(notes))
+    return true
   } catch {
-    return
+    return false
   }
 }
 
@@ -120,13 +122,14 @@ export function createPhraseNote(sentence) {
   }
 }
 
-export function createManualNote(text) {
+export function createManualNote(text = '', title = '') {
   const now = getNow()
 
   return {
     id: createId('note'),
     source: 'manual',
     sourceId: null,
+    title,
     phrase: '',
     parts: [],
     translation: '',

@@ -6,13 +6,14 @@ import Sidebar from './components/Sidebar/Sidebar.jsx'
 
 import CapturePage from './pages/capture/CapturePage.jsx'
 import Dictionary from './pages/dictionary/dictionary.jsx'
-import Note from './pages/note/note.jsx'
+import NotePage from './pages/note/NotePage.jsx'
 import Settings from './pages/settings/settings.jsx'
 import { useNotes } from './features/notes/useNotes.js'
 import { readSettings, syncCaptureInterval } from './features/settings/settingsStore.js'
 
 function App() {
   const [activeTab, setActiveTab] = useState('logo')
+  const [openedNoteId, setOpenedNoteId] = useState(null)
 
   useEffect(() => {
     syncCaptureInterval(readSettings().captureIntervalSeconds).catch(() => {})
@@ -20,6 +21,7 @@ function App() {
 
   const {
     notes,
+    saveError,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,
@@ -28,8 +30,13 @@ function App() {
   } = useNotes()
 
   const addPhraseToNotes = (sentence) => {
-    handleAddPhraseToNotes(sentence)
+    setOpenedNoteId(handleAddPhraseToNotes(sentence))
     setActiveTab('note')
+  }
+
+  const changeActiveTab = tab => {
+    setActiveTab(tab)
+    if (tab !== 'note') setOpenedNoteId(null)
   }
 
   const renderPage = () => {
@@ -37,8 +44,10 @@ function App() {
       case 'logo':      return <CapturePage onAddPhraseToNotes={addPhraseToNotes} />
       case 'directory': return <Dictionary />
       case 'note':      return (
-        <Note
+        <NotePage
           notes={notes}
+          saveError={saveError}
+          initialNoteId={openedNoteId}
           onCreateNote={handleCreateNote}
           onUpdateNote={handleUpdateNote}
           onDeleteNote={handleDeleteNote}
@@ -52,7 +61,7 @@ function App() {
 
   return (
     <div className='app'>
-      <Sidebar activeTab={activeTab} onChange={setActiveTab} />
+      <Sidebar activeTab={activeTab} onChange={changeActiveTab} />
       <main className='content'>
         {renderPage()}
       </main>

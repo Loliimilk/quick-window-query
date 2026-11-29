@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from 'react'
+import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
+import { CANVAS_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
+import CanvasView from './CanvasView.jsx'
+import NoteEditor from './NoteEditor.jsx'
+
+export function WorkspacePane({
+  paneKey,
+  pane,
+  notes,
+  canvas,
+  setCanvas,
+  workspace,
+  onSetActivePane,
+  onOpenDocument,
+  onOpenBeside,
+  onCloseDocument,
+  onClosePane,
+  onDeleteNote,
+  onUpdateNote,
+  onCreateNote,
+  t
+}) {
+  const activeId = pane?.activeId
+  const activeNote = notes.find(note => note.id === activeId)
+  const siblingPane = paneKey === 'primary' ? workspace.secondary : workspace.primary
+  const siblingNote = notes.find(note => note.id === siblingPane?.activeId)
+
+  return (
+    <section
+      className={`notes-workspace-pane ${workspace.activePane === paneKey ? 'is-focused' : ''}`}
+      aria-label={paneKey === 'primary' ? t('pages.notes.primaryPane') : t('pages.notes.secondaryPane')}
+      onPointerDown={() => onSetActivePane(paneKey)}
+    >
+      <header className="notes-pane-tabbar">
+        <div className="notes-pane-tabs" role="tablist" aria-label={t('pages.notes.openDocuments')}>
+          {(pane?.tabs ?? []).map(docId => {
+            const isCanvas = docId === CANVAS_DOCUMENT_ID
+            const note = isCanvas ? null : notes.find(item => item.id === docId)
+            const label = isCanvas ? t('pages.notes.canvasDocument') : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
+
+            return (
+              <div key={docId} className={`notes-document-tab ${activeId === docId ? 'is-active' : ''}`}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeId === docId}
+                  onClick={() => onOpenDocument(docId, paneKey)}
+                  title={label}
+                >
+                  <span>{label}</span>
+                </button>
+                <button
+                  type="button"
+                  className="notes-tab-close"
+                  aria-label={t('pages.notes.closeDocument', { title: label })}
+                  title={t('pages.notes.closeTab')}
+                  onClick={() => onCloseDocument(docId, paneKey)}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
+                </button>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            className="notes-tab-add"
+            aria-label={t('pages.notes.newNote')}
+            title={t('pages.notes.newNote')}
+            onClick={() => {
+              const id = onCreateNote('')
+              if (id) onOpenDocument(id, paneKey)
+            }}
+          >
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+          </button>
+        </div>
+        <div className="notes-pane-actions">
+          {activeNote && (
+            <button
+              type="button"
+              className="notes-document-delete"
+              aria-label={t('pages.notes.deleteButton')}
+              title={t('pages.notes.deleteButton')}
+              onClick={() => onDeleteNote(activeNote.id)}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4h4v2m2 0-.6 10H6.6L6 6m3 3v4m2-4v4" /></svg>
+            </button>
+          )}
+          {paneKey === 'primary' && !workspace.secondary && activeId !== CANVAS_DOCUMENT_ID && (
+            <button type="button" className="notes-open-beside-action" onClick={() => onOpenBeside(CANVAS_DOCUMENT_ID, 'primary')}>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5" /><path d="M10 4v12" /></svg>
+              <span>{t('pages.notes.openCanvasBeside')}</span>
+            </button>
+          )}
+          {paneKey === 'secondary' && (
+            <button type="button" className="notes-pane-close" aria-label={t('pages.notes.closePane')} title={t('pages.notes.closePane')} onClick={onClosePane}>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="notes-pane-content" onFocusCapture={() => onSetActivePane(paneKey)}>
+        {activeId === CANVAS_DOCUMENT_ID ? (
+          <CanvasView
+            canvas={canvas}
+            setCanvas={setCanvas}
+            notes={notes}
+            onOpenNote={id => onOpenBeside(id, paneKey)}
+            t={t}
+            isSplit={Boolean(workspace.secondary)}
+            selectedNoteId={siblingNote?.id ?? null}
+          />
+        ) : activeNote ? (
+          <NoteEditor
+            key={`${paneKey}-${activeNote.id}`}
+            note={activeNote}
+            notes={notes}
+            onUpdateNote={onUpdateNote}
+            onOpenNote={id => onOpenDocument(id, paneKey)}
+            t={t}
+          />
+        ) : (
+          <div className="notes-workspace-empty">
+            <p>{t('pages.notes.emptyWorkspace')}</p>
+            <button type="button" onClick={() => onOpenDocument(CANVAS_DOCUMENT_ID, paneKey)}>{t('pages.notes.openCanvas')}</button>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
+export function SplitDivider({ ratio, onChange }) {
+  const dragRef = useRef(null)
+  const [isStacked, setIsStacked] = useState(() => window.matchMedia('(max-width: 780px)').matches)
+
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 780px)')
+    const update = event => setIsStacked(event.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
+  const updateFromPointer = event => {
+    if (!dragRef.current) return
+    const { startX, startY, width, height, ratio: startRatio, mobile } = dragRef.current
+    const delta = mobile
+      ? (event.clientY - startY) / height
+      : (event.clientX - startX) / width
+    onChange(Math.max(0.25, Math.min(0.75, startRatio + delta)))
+  }
+  const stopDragging = event => {
+    dragRef.current = null
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  return (
+    <div
+      className="notes-split-divider"
+      role="separator"
+      aria-orientation={isStacked ? 'horizontal' : 'vertical'}
+      aria-valuemin={25}
+      aria-valuemax={75}
+      aria-valuenow={Math.round(ratio * 100)}
+      tabIndex={0}
+      onPointerDown={event => {
+        const bounds = event.currentTarget.parentElement.getBoundingClientRect()
+        const mobile = window.matchMedia('(max-width: 780px)').matches
+        dragRef.current = {
+          startX: event.clientX,
+          startY: event.clientY,
+          width: bounds.width,
+          height: bounds.height,
+          ratio,
+          mobile
+        }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={updateFromPointer}
+      onPointerUp={stopDragging}
+      onPointerCancel={stopDragging}
+      onLostPointerCapture={() => { dragRef.current = null }}
+      onKeyDown={event => {
+        const mobile = isStacked
+        const decrease = mobile ? 'ArrowUp' : 'ArrowLeft'
+        const increase = mobile ? 'ArrowDown' : 'ArrowRight'
+        if (event.key === decrease) {
+          event.preventDefault()
+          onChange(Math.max(0.25, ratio - 0.05))
+        }
+        if (event.key === increase) {
+          event.preventDefault()
+          onChange(Math.min(0.75, ratio + 0.05))
+        }
+      }}
+    />
+  )
+}
