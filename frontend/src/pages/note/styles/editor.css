@@ -151,7 +151,6 @@
 
 .notes-body-region{
   min-width: 0;
-  max-width: 78ch;
 }
 
 .notes-page .notes-markdown-editor{
@@ -172,11 +171,41 @@
 
 .notes-page .notes-markdown-editor .cm-scroller{ overflow: visible; }
 
-.notes-page .notes-markdown-editor .cm-content{ min-height: 280px; }
+.notes-page .notes-markdown-editor .cm-content{
+  width: 100%;
+  min-height: 280px;
+}
 
-.notes-page .notes-markdown-editor .cm-line{ min-height: 1.7em; }
+.notes-page .notes-markdown-editor .cm-line{
+  max-width: 78ch;
+  min-height: 1.7em;
+}
 
 .notes-page .notes-markdown-editor .cm-md-inlinecode{ padding: 0.04em 0.22em; }
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-line{
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  padding-right: 16px;
+  padding-left: 16px;
+  background: #292929;
+  line-height: 1.55;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-start{
+  margin-top: 0.65em;
+  padding-top: 12px;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-end{
+  margin-bottom: 0.65em;
+  padding-bottom: 12px;
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
 
 .notes-context-menu,
 .notes-context-submenu{
@@ -199,6 +228,7 @@
 .notes-context-menu{
   position: fixed;
   z-index: 1000;
+  outline: none;
 }
 
 .notes-context-row{

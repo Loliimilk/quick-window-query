@@ -150,7 +150,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
     const x = Math.max(8, Math.min(markdownMenu.x, window.innerWidth - bounds.width - 8))
     const y = Math.max(8, Math.min(markdownMenu.y, window.innerHeight - bounds.height - 8))
     if (x !== markdownMenu.x || y !== markdownMenu.y) setMarkdownMenu(value => ({ ...value, x, y }))
-    markdownMenuRef.current.querySelector('[role="menuitem"]')?.focus({ preventScroll: true })
+    markdownMenuRef.current.focus({ preventScroll: true })
   }, [markdownMenu])
 
   useEffect(() => {

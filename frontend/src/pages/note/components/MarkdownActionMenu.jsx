@@ -296,7 +296,13 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const direction = event.key === 'ArrowDown' ? 1 : -1
-      items[(currentIndex + direction + items.length) % items.length]?.focus()
+      const nextIndex = currentIndex < 0
+        ? (direction > 0 ? 0 : items.length - 1)
+        : (currentIndex + direction + items.length) % items.length
+      items[nextIndex]?.focus()
+    } else if (currentIndex < 0 && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      items[0]?.click()
     } else if (event.key === 'ArrowRight' && event.target.closest('[aria-haspopup="menu"]')) {
       const key = event.target.closest('[data-menu-trigger]')?.dataset.menuTrigger
       if (key) {
@@ -320,6 +326,7 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
       ref={menuRef}
       className="notes-context-menu"
       role="menu"
+      tabIndex={-1}
       aria-label={t('pages.notes.markdownMenu.title')}
       style={{ left: position.x, top: position.y }}
       onKeyDown={handleKeyDown}
