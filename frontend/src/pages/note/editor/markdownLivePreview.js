@@ -70,6 +70,17 @@ function buildLivePreviewDecorations(view) {
         decorations.push(Decoration.mark({ class: `cm-md-heading cm-md-heading-${node.name.slice(-1)}` }).range(node.from, node.to))
       } else if (node.name === 'FencedCode') {
         decorations.push(Decoration.mark({ class: 'cm-md-fenced-code' }).range(node.from, node.to))
+      } else if (node.name === 'CodeText' && chain.some(ancestor => ancestor.name === 'FencedCode')) {
+        const firstLine = doc.lineAt(node.from)
+        const lastLine = doc.lineAt(node.to)
+
+        for (let lineNumber = firstLine.number; lineNumber <= lastLine.number; lineNumber += 1) {
+          const line = doc.line(lineNumber)
+          const classes = ['cm-md-code-block-line']
+          if (lineNumber === firstLine.number) classes.push('cm-md-code-block-start')
+          if (lineNumber === lastLine.number) classes.push('cm-md-code-block-end')
+          decorations.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
+        }
       } else if (node.name === 'Link') {
         const linkSource = doc.sliceString(node.from, node.to)
         const labelEnd = linkSource.indexOf('](')
@@ -279,10 +290,16 @@ const editorTheme = EditorView.theme({
   '.cm-md-strongemphasis': { fontWeight: '700' },
   '.cm-md-emphasis': { fontStyle: 'italic' },
   '.cm-md-strikethrough': { textDecoration: 'line-through', textDecorationColor: '#aaa0bd' },
-  '.cm-md-inlinecode, .cm-md-fenced-code': {
+  '.cm-md-inlinecode': {
     color: '#e4d9c9',
     backgroundColor: 'rgba(255, 255, 255, 0.055)',
     borderRadius: '3px'
+  },
+  '.cm-md-fenced-code': {
+    color: '#e5e7eb',
+    fontFamily: 'ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace',
+    fontSize: '0.9em',
+    lineHeight: '1.55'
   },
   '.cm-md-heading-1': { fontSize: '1.6em', fontWeight: '650', lineHeight: '1.45' },
   '.cm-md-heading-2': { fontSize: '1.4em', fontWeight: '650', lineHeight: '1.45' },
