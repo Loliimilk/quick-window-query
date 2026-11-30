@@ -183,28 +183,127 @@
 
 .notes-page .notes-markdown-editor .cm-md-inlinecode{ padding: 0.04em 0.22em; }
 
-.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-line{
+/* CodeMirror measures line bounds, not margins. Keep fence rows the same
+   height when their syntax is revealed so targets never move under the mouse. */
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-line,
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-fence-line,
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-empty-line{
   box-sizing: border-box;
+  position: relative;
   width: 100%;
   max-width: none;
-  padding-right: 16px;
-  padding-left: 16px;
-  background: #292929;
-  line-height: 1.55;
+  min-height: 1.7em;
+  margin: 0;
+  padding: 0 16px;
+  background: #252525;
+  background-clip: padding-box;
+  line-height: 1.7;
 }
 
-.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-start{
-  margin-top: 0.65em;
-  padding-top: 12px;
-  border-top-left-radius: 8px;
-  border-top-right-radius: 8px;
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-fence-open{
+  border-top: 11px solid transparent;
+  border-top-left-radius: 8px 19px;
+  border-top-right-radius: 8px 19px;
 }
 
-.notes-page .notes-markdown-editor .cm-line.cm-md-code-block-end{
-  margin-bottom: 0.65em;
-  padding-bottom: 12px;
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-fence-close{
+  border-bottom: 11px solid transparent;
+  border-bottom-left-radius: 8px 19px;
+  border-bottom-right-radius: 8px 19px;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-empty-line:not(.cm-md-code-empty-closed){
+  border-bottom: 11px solid transparent;
+  border-bottom-left-radius: 8px 19px;
+  border-bottom-right-radius: 8px 19px;
+}
+
+.notes-page .notes-markdown-editor .cm-md-code-fence-active{
+  color: #c9c7c3 !important;
+  font-size: inherit !important;
+}
+
+.notes-page .notes-markdown-editor .cm-md-code-fence-active{
+  color: #c9c7c3;
+  font-size: inherit;
+}
+
+.notes-page .notes-markdown-editor .cm-md-code-info-active{
+  color: #9f9f9f;
+  font-size: 0.78em;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-fence-open .cm-md-code-copy-button{
+  position: absolute;
+  top: 1px;
+  right: 8px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  padding: 4px;
+  place-items: center;
+  color: #aaa;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-fence-visible-line .cm-md-code-copy-button,
+.notes-page .notes-markdown-editor .cm-line.cm-md-code-fence-open:focus-within .cm-md-code-copy-button,
+.notes-page .notes-markdown-editor .cm-md-code-copy-button:focus-visible{
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.notes-page .notes-markdown-editor .cm-md-code-copy-button:hover,
+.notes-page .notes-markdown-editor .cm-md-code-copy-button:focus-visible{
+  color: #e0e0e0;
+  background: #333;
+}
+
+.notes-page .notes-markdown-editor .cm-md-code-copy-button svg{
+  display: block;
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.notes-page .notes-markdown-editor .cm-md-code-copy-button.is-copied{
+  color: #b7a3e2;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-horizontal-rule{
+  position: relative;
+  margin: 0;
+  padding-block: 0;
+}
+
+.notes-page .notes-markdown-editor .cm-line.cm-md-horizontal-rule::after{
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  border-top: 1px solid #3a3a3a;
+  content: '';
+  pointer-events: none;
+}
+
+.notes-page .notes-markdown-editor .cm-md-list-preview-marker{
+  position: relative;
+}
+
+.notes-page .notes-markdown-editor .cm-md-list-preview-marker::before{
+  position: absolute;
+  inset: -0.1em -0.45em;
+  content: '';
 }
 
 .notes-context-menu,

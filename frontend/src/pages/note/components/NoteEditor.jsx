@@ -3,7 +3,7 @@ import { getGrammarCategory } from '../../../grammar/categories.js'
 import { findLinkedNote, getWikiTargets } from '../../../features/notes/wikiLinks.js'
 import { getEditableMarkdown } from '../../../features/notes/markdownTemplates.js'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
-import { createMarkdownEditor } from '../editor/markdownLivePreview.js'
+import { createMarkdownEditor, toggleInlineMarkup } from '../editor/markdownLivePreview.js'
 import MarkdownActionMenu from './MarkdownActionMenu.jsx'
 
 function NoteSentenceText({ note, hoveredExplanationId, onHoverExplanation }) {
@@ -64,7 +64,12 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
     onUpdateNote,
     onOpenWikiLink: openWikiLink,
     placeholderText: t('pages.notes.notePlaceholder'),
-    ariaLabel: t('pages.notes.noteText')
+    ariaLabel: t('pages.notes.noteText'),
+    codeCopyLabels: {
+      copy: t('pages.notes.copyCode'),
+      copied: t('pages.notes.codeCopied'),
+      failed: t('pages.notes.copyCodeFailed')
+    }
   })
 
   useLayoutEffect(() => {
@@ -74,7 +79,12 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       onUpdateNote,
       onOpenWikiLink: openWikiLink,
       placeholderText: t('pages.notes.notePlaceholder'),
-      ariaLabel: t('pages.notes.noteText')
+      ariaLabel: t('pages.notes.noteText'),
+      codeCopyLabels: {
+        copy: t('pages.notes.copyCode'),
+        copied: t('pages.notes.codeCopied'),
+        failed: t('pages.notes.copyCodeFailed')
+      }
     }
   }, [markdown, note.id, onUpdateNote, openWikiLink, t])
 
@@ -86,6 +96,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       doc: config.markdown,
       placeholderText: config.placeholderText,
       ariaLabel: config.ariaLabel,
+      getCodeCopyLabels: () => editorConfigRef.current.codeCopyLabels,
       onOpenWikiLink: target => editorConfigRef.current.onOpenWikiLink(target),
       onChange: text => {
         if (suppressEditorChangeRef.current) return
@@ -113,10 +124,12 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
     const pending = pendingSelectionRef.current
     if (pending) {
       const limit = view.state.doc.length
+      const start = Number.isInteger(pending.start) ? Math.max(0, Math.min(pending.start, limit)) : 0
+      const end = Number.isInteger(pending.end) ? Math.max(start, Math.min(pending.end, limit)) : start
       view.dispatch({
         selection: {
-          anchor: Math.min(pending.start, limit),
-          head: Math.min(pending.end, limit)
+          anchor: start,
+          head: end
         },
         scrollIntoView: true
       })
@@ -126,13 +139,16 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
   }, [markdown])
 
   const restoreSelection = useCallback((start, end) => {
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return
+    const safeStart = Math.max(0, start)
+    const safeEnd = Math.max(safeStart, end)
     pendingSelectionRef.current = { start, end }
     requestAnimationFrame(() => {
       const view = editorViewRef.current
       if (!view) return
       const limit = view.state.doc.length
       view.dispatch({
-        selection: { anchor: Math.min(start, limit), head: Math.min(end, limit) },
+        selection: { anchor: Math.min(safeStart, limit), head: Math.min(safeEnd, limit) },
         scrollIntoView: true
       })
       view.focus()
@@ -189,8 +205,33 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       const end = view.state.doc.length
       view.dispatch({ selection: { anchor: end } })
       view.focus()
+    } else {
+      const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      const selection = view.state.selection.main
+      const validSelection = Number.isInteger(selection.from)
+        && Number.isInteger(selection.to)
+        && selection.from >= 0
+        && selection.to <= view.state.doc.length
+      const safePosition = Number.isInteger(position) && position >= 0 && position <= view.state.doc.length
+        ? position
+        : view.state.doc.length
+      const clickInsideSelection = validSelection
+        && !selection.empty
+        && Number.isInteger(position)
+        && position >= selection.from
+        && position <= selection.to
+      if (!clickInsideSelection) {
+        view.dispatch({ selection: { anchor: safePosition }, scrollIntoView: true })
+      }
+      view.focus()
     }
-    const { from: start, to: end } = view.state.selection.main
+    const currentSelection = view.state.selection.main
+    const start = Number.isInteger(currentSelection.from) && currentSelection.from >= 0
+      ? currentSelection.from
+      : 0
+    const end = Number.isInteger(currentSelection.to) && currentSelection.to >= start
+      ? Math.min(currentSelection.to, view.state.doc.length)
+      : start
     setMarkdownMenu({ x: event.clientX, y: event.clientY, start, end })
   }
 
@@ -280,9 +321,29 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
           position={markdownMenu}
           menuRef={markdownMenuRef}
           onRestoreSelection={restoreSelection}
-          onEdit={(nextText, start, end) => {
-            pendingSelectionRef.current = { start, end }
-            onUpdateNote(note.id, { text: nextText })
+          onInlineFormat={(marker, start, end) => {
+            const view = editorViewRef.current
+            if (!view) return false
+            view.dispatch({ selection: { anchor: start, head: end } })
+            const handled = toggleInlineMarkup(view, marker)
+            view.focus()
+            return handled
+          }}
+          onEdit={(nextText, start, end = start) => {
+            const view = editorViewRef.current
+            if (!view) return
+            const current = view.state.doc.toString()
+            let prefix = 0
+            while (prefix < current.length && prefix < nextText.length && current[prefix] === nextText[prefix]) prefix += 1
+            let suffix = 0
+            while (suffix < current.length - prefix && suffix < nextText.length - prefix
+              && current[current.length - suffix - 1] === nextText[nextText.length - suffix - 1]) suffix += 1
+            view.dispatch({
+              changes: { from: prefix, to: current.length - suffix, insert: nextText.slice(prefix, nextText.length - suffix) },
+              selection: { anchor: start, head: end },
+              scrollIntoView: true
+            })
+            view.focus()
           }}
           onClose={() => setMarkdownMenu(null)}
           t={t}
