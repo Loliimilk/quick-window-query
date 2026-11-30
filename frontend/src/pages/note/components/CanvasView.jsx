@@ -230,6 +230,40 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
     }))
   }
 
+  useEffect(() => {
+    const element = viewportRef.current
+    if (!element) return undefined
+
+    const handleWheel = event => {
+      // Trackpad pinch arrives as a Ctrl+wheel event. Keep the browser from
+      // zooming the whole page and apply a smooth zoom to this canvas instead.
+      event.preventDefault()
+      const rect = element.getBoundingClientRect()
+      const pointX = event.clientX - rect.left
+      const pointY = event.clientY - rect.top
+      const factor = event.ctrlKey
+        ? Math.exp(-event.deltaY * 0.005)
+        : event.deltaY < 0 ? 1.08 : 0.92
+
+      updateCanvas(current => {
+        const currentViewport = current.viewport
+        const scale = clamp(currentViewport.scale * factor, canvasScale.min, canvasScale.max)
+        const ratio = scale / currentViewport.scale
+        return {
+          ...current,
+          viewport: {
+            x: pointX - (pointX - currentViewport.x) * ratio,
+            y: pointY - (pointY - currentViewport.y) * ratio,
+            scale
+          }
+        }
+      })
+    }
+
+    element.addEventListener('wheel', handleWheel, { passive: false })
+    return () => element.removeEventListener('wheel', handleWheel)
+  }, [updateCanvas])
+
   const fitCanvas = useCallback((focusNoteId = null) => {
     const rect = viewportRef.current?.getBoundingClientRect()
     if (!rect || !canvas.nodes.length) {
@@ -292,11 +326,6 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
       noteId,
       position: canvasPointAt(event.clientX, event.clientY)
     })
-  }
-
-  const handleWheel = event => {
-    event.preventDefault()
-    zoomAt(viewport.scale * (event.deltaY < 0 ? 1.08 : 0.92), event.clientX, event.clientY)
   }
 
   return (
@@ -365,7 +394,6 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
         ref={viewportRef}
         className={`notes-canvas-viewport ${dragOver ? 'is-drop-target' : ''} ${connecting ? 'is-connecting' : ''}`}
         onPointerDown={panCanvas}
-        onWheel={handleWheel}
         onDragOver={event => {
           if (event.dataTransfer.types.includes(NOTE_DRAG_TYPE)) {
             event.preventDefault()
