@@ -35,11 +35,17 @@ function ContextMenuIcon({ name }) {
   )
 }
 
-export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onEdit, onClose, t }) {
+export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onEdit, onInlineFormat, onClose, t }) {
   const [openSubmenu, setOpenSubmenu] = useState(null)
   const focusFirstOnOpen = useRef(false)
   const focusParentOnClose = useRef(null)
-  const { start, end } = selection
+  const validSelection = Number.isInteger(selection?.start)
+    && Number.isInteger(selection?.end)
+    && selection.start >= 0
+    && selection.end >= selection.start
+    && selection.end <= text.length
+  const start = validSelection ? selection.start : 0
+  const end = validSelection ? selection.end : 0
   const selectedText = text.slice(start, end)
   const commitEdit = (nextText, nextStart, nextEnd) => {
     onEdit(nextText, nextStart, nextEnd)
@@ -57,27 +63,7 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     return { lineStart, lineEnd }
   }
 
-  const inlineFormat = marker => () => {
-    const opening = start >= marker.length && text.slice(start - marker.length, start) === marker
-    const closing = text.slice(end, end + marker.length) === marker
-    const openingStars = marker === '*' ? (text.slice(0, start).match(/\*+$/)?.[0].length ?? 0) : 0
-    const closingStars = marker === '*' ? (text.slice(end).match(/^\*+/)?.[0].length ?? 0) : 0
-    const starHasExtraOpening = marker === '*' && text[start - 2] === '*'
-    const starHasExtraClosing = marker === '*' && text[end + 1] === '*'
-    if (marker === '*' && start !== end && openingStars === 3 && closingStars === 3) {
-      const nextText = text.slice(0, start - 1) + selectedText + text.slice(end + 1)
-      return commitEdit(nextText, start - 1, end - 1)
-    }
-    if (start !== end && opening && closing && !starHasExtraOpening && !starHasExtraClosing) {
-      const nextText = text.slice(0, start - marker.length) + selectedText + text.slice(end + marker.length)
-      return commitEdit(nextText, start - marker.length, end - marker.length)
-    }
-    if (start === end) {
-      return editSelection(marker + marker, start + marker.length)
-    }
-    const nextText = text.slice(0, start) + marker + selectedText + marker + text.slice(end)
-    return commitEdit(nextText, start + marker.length, start + marker.length + selectedText.length)
-  }
+  const inlineFormat = marker => () => onInlineFormat(marker, start, end)
 
   const transformLines = transform => {
     const { lineStart, lineEnd } = getSelectedLineBounds()
@@ -117,12 +103,25 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     return transformLines(line => remove ? line.replace(/^> /, '') : '> ' + line)
   }
   const list = ordered => {
-    const marker = ordered ? /^\d+\. / : /^- /
-    const prefix = ordered ? '1. ' : '- '
     const { lineStart, lineEnd } = getSelectedLineBounds()
     const lines = text.slice(lineStart, lineEnd).split('\n')
-    const remove = lines.every(line => marker.test(line))
-    return transformLines(line => remove ? line.replace(marker, '') : line.replace(/^(?:\d+\. |- )?/, prefix))
+    const marker = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/
+    const remove = lines.every(line => !line.trim() || marker.test(line))
+    const numbersByIndent = new Map()
+    return transformLines(line => {
+      if (!line.trim()) return line
+      const indent = line.match(/^\s*/)[0]
+      const content = line.slice(indent.length).replace(/^(?:\d+[.)]|[-*+])\s+/, '')
+      if (remove) return indent + content
+      if (!ordered) return indent + '- ' + content
+      const depth = indent.replace(/\t/g, '    ').length
+      for (const level of numbersByIndent.keys()) {
+        if (level > depth) numbersByIndent.delete(level)
+      }
+      const number = (numbersByIndent.get(depth) ?? 0) + 1
+      numbersByIndent.set(depth, number)
+      return indent + `${number}. ` + content
+    })
   }
 
   useLayoutEffect(() => {
@@ -164,6 +163,10 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
   }, [openSubmenu, menuRef])
 
   const runAction = async action => {
+    if (!validSelection) {
+      onClose()
+      return
+    }
     try {
       const edited = await action.run()
       onClose()

@@ -18,6 +18,9 @@
       "noteLabel": "Заметка",
       "noteText": "Текст заметки",
       "notePlaceholder": "Запишите мысль, пример или правило…",
+      "copyCode": "Скопировать код",
+      "codeCopied": "Код скопирован",
+      "copyCodeFailed": "Не удалось скопировать код",
       "markdownMenu": {
         "title": "Действия с заметкой",
         "addLink": "Добавить ссылку",

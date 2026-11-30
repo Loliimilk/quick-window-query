@@ -18,6 +18,9 @@
       "noteLabel": "Note",
       "noteText": "Note text",
       "notePlaceholder": "Write a thought, example, or rule…",
+      "copyCode": "Copy code",
+      "codeCopied": "Code copied",
+      "copyCodeFailed": "Could not copy code",
       "markdownMenu": {
         "title": "Note actions",
         "addLink": "Add link",
