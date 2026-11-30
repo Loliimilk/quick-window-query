@@ -8,8 +8,9 @@ export function WorkspacePane({
   paneKey,
   pane,
   notes,
-  canvas,
-  setCanvas,
+  canvases,
+  canvasDocuments,
+  setCanvasFor,
   workspace,
   onSetActivePane,
   onOpenDocument,
@@ -35,9 +36,10 @@ export function WorkspacePane({
       <header className="notes-pane-tabbar">
         <div className="notes-pane-tabs" role="tablist" aria-label={t('pages.notes.openDocuments')}>
           {(pane?.tabs ?? []).map(docId => {
-            const isCanvas = docId === CANVAS_DOCUMENT_ID
+            const canvasDocument = canvasDocuments.find(item => item.id === docId)
+            const isCanvas = Boolean(canvasDocument)
             const note = isCanvas ? null : notes.find(item => item.id === docId)
-            const label = isCanvas ? t('pages.notes.canvasDocument') : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
+            const label = canvasDocument ? (canvasDocument.name || t('pages.notes.canvasDocument')) : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
 
             return (
               <div key={docId} className={`notes-document-tab ${activeId === docId ? 'is-active' : ''}`}>
@@ -87,7 +89,7 @@ export function WorkspacePane({
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11M8 6V4h4v2m2 0-.6 10H6.6L6 6m3 3v4m2-4v4" /></svg>
             </button>
           )}
-          {paneKey === 'primary' && !workspace.secondary && activeId !== CANVAS_DOCUMENT_ID && (
+          {paneKey === 'primary' && !workspace.secondary && !canvasDocuments.some(item => item.id === activeId) && (
             <button type="button" className="notes-open-beside-action" onClick={() => onOpenBeside(CANVAS_DOCUMENT_ID, 'primary')}>
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5" /><path d="M10 4v12" /></svg>
               <span>{t('pages.notes.openCanvasBeside')}</span>
@@ -102,10 +104,10 @@ export function WorkspacePane({
       </header>
 
       <div className="notes-pane-content" onFocusCapture={() => onSetActivePane(paneKey)}>
-        {activeId === CANVAS_DOCUMENT_ID ? (
+        {canvasDocuments.some(item => item.id === activeId) ? (
           <CanvasView
-            canvas={canvas}
-            setCanvas={setCanvas}
+            canvas={canvases[activeId] ?? { nodes: [], edges: [], viewport: { x: 0, y: 0, scale: 1 } }}
+            setCanvas={update => setCanvasFor(activeId, update)}
             notes={notes}
             onOpenNote={id => onOpenBeside(id, paneKey)}
             t={t}

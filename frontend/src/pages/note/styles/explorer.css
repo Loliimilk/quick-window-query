@@ -294,3 +294,59 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Compact file tree. The selected folder is the destination for new items. */
+.notes-explorer-actions{ display: flex; align-items: center; gap: 1px; }
+.notes-explorer-actions .notes-icon-button{ width: 27px; height: 28px; color: #c4c4c4; }
+.notes-explorer-actions .notes-icon-button:hover{ color: #f1f1f1; }
+.notes-explorer-actions .notes-icon-button svg,
+.notes-tree-icon svg,
+.notes-folder-name svg{ width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.notes-explorer-list{ padding-top: 8px; }
+.notes-root-row{ display: block; width: 100%; min-height: 29px; padding: 5px 10px; color: #bcbcbc; text-align: left; background: transparent; border-radius: 5px; font-size: 12px; }
+.notes-root-row:hover,
+.notes-root-row.is-folder-selected{ color: #ededed; background: transparent; }
+.notes-tree-row{ padding-left: calc(var(--tree-depth) * 15px); }
+.notes-tree-children{ position: relative; }
+.notes-tree-children::before{ position: absolute; top: 1px; bottom: 3px; left: calc(19px + var(--parent-depth) * 15px); width: 1px; background: #4a4a4a; content: ''; pointer-events: none; }
+.notes-folder-row{ display: flex; align-items: center; min-height: 32px; border-radius: 5px; }
+.notes-folder-row:hover{ background: rgba(255,255,255,.055); }
+.notes-folder-row.is-folder-selected{ background: transparent; }
+.notes-folder-row.is-folder-selected .notes-folder-name{ color: #f0f0f0; font-weight: 600; }
+.notes-folder-row.is-folder-drop,
+.notes-root-row.is-folder-drop{ background: #515151; }
+.notes-folder-chevron{ display: grid; flex: 0 0 20px; width: 20px; height: 27px; padding: 0; place-items: center; color: #aaa; background: transparent; }
+.notes-folder-chevron svg{ width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; transition: transform 120ms ease; }
+.notes-folder-chevron[aria-expanded="false"] svg{ transform: rotate(-90deg); }
+.notes-folder-name{ display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; min-height: 30px; padding: 4px 4px 4px 0; color: #dedede; text-align: left; background: transparent; font-size: 13px; }
+.notes-folder-name span{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notes-folder-name svg{ flex: 0 0 auto; color: #aaa; }
+.notes-tree-row.notes-file-row .notes-file-open{ align-items: center; min-height: 31px; padding: 5px 4px 5px 20px; cursor: pointer !important; }
+.notes-tree-icon{ display: flex; flex: 0 0 17px; color: #b9b9b9; }
+.notes-tree-row.notes-file-row .notes-file-title{ font-size: 13px; }
+.notes-tree-draft{ padding: 3px 6px 3px calc(22px + var(--tree-depth) * 15px); }
+.notes-tree-rename{ flex: 1; min-width: 0; padding-right: 5px; }
+.notes-tree-draft input,
+.notes-tree-rename input{ width: 100%; height: 27px; padding: 3px 6px; color: #eee; background: #242424; border: 1px solid #a99ad4; border-radius: 4px; outline: none; font: inherit; font-size: 12px; }
+.notes-folder-name:focus-visible,
+.notes-folder-chevron:focus-visible,
+.notes-file-open:focus-visible,
+.notes-root-row:focus-visible{ outline: 1px solid #8d81ab; outline-offset: -1px; }
+.notes-tree-row.notes-file-row.is-active{ background: transparent; box-shadow: none; }
+.notes-tree-row.notes-file-row.is-active .notes-file-title{ color: #f0f0f0; font-weight: 600; }
+.notes-tree-row.notes-file-row.is-active .notes-open-beside{ opacity: 0; }
+.notes-tree-row.notes-file-row:hover .notes-open-beside,
+.notes-tree-row.notes-file-row:focus-within .notes-open-beside{ opacity: 1; }
+.notes-tree-more{ display: flex; flex: 0 0 25px; align-items: center; justify-content: center; width: 25px; min-height: 27px; padding: 0; color: #bdbdbd; background: transparent; opacity: 0; }
+.notes-tree-more svg{ width: 16px; height: 16px; fill: currentColor; }
+.notes-folder-row:hover .notes-tree-more,
+.notes-folder-row:focus-within .notes-tree-more,
+.notes-file-row:hover .notes-tree-more,
+.notes-file-row:focus-within .notes-tree-more{ opacity: 1; }
+.notes-tree-more:hover{ color: #fff; }
+.notes-tree-folder,
+.notes-tree-canvas{ position: relative; }
+.notes-tree-menu{ position: absolute; top: 30px; right: 4px; z-index: 5; display: grid; min-width: 142px; padding: 4px; background: #272727; border: 1px solid #484848; border-radius: 6px; box-shadow: 0 7px 20px rgba(0,0,0,.32); }
+.notes-tree-menu button{ min-height: 29px; padding: 5px 8px; color: #dedede; text-align: left; background: transparent; border-radius: 4px; font-size: 12px; }
+.notes-tree-menu button:hover,
+.notes-tree-menu button:focus-visible{ color: #fff; background: #414141; }

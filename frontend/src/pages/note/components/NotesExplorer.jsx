@@ -1,166 +1,151 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NOTE_DRAG_TYPE } from '../../../features/notes/noteConstants.js'
-import { getEmptyMarkdownTemplate } from '../../../features/notes/markdownTemplates.js'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
 import { CANVAS_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
 
-function ExplorerItem({
-  id,
-  title,
-  excerpt,
-  isActive,
-  isPhrase,
-  onOpen,
-  onOpenBeside,
-  onDragStart,
-  t
-}) {
+const folderIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5h5l1.8 2h8.2v8.5h-15z" /></svg>
+const canvasIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M8 3v14M3 8h5m0 4h9" /></svg>
+const noteIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3" /></svg>
+const moreIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="16" cy="10" r="1" /></svg>
+
+function ExplorerItem({ item, kind, depth, active, onOpen, onOpenBeside, onDragStart, onDragEnd, onActions, t }) {
+  const title = kind === 'canvas' && item.id === CANVAS_DOCUMENT_ID && !item.name
+    ? t('pages.notes.canvasDocument')
+    : item.name ?? getNoteTitle(item, t)
   return (
-    <div
-      className={`notes-file-row ${isActive ? 'is-active' : ''}`}
-      draggable
-      onDragStart={event => onDragStart(event, id)}
-    >
-      <button type="button" className="notes-file-open" onClick={() => onOpen(id)} title={title}>
-        <span className={`notes-file-mark ${isPhrase ? 'is-phrase' : ''}`} aria-hidden="true" />
-        <span className="notes-file-copy">
-          <span className="notes-file-title">{title}</span>
-          {excerpt && <span className="notes-file-excerpt">{excerpt}</span>}
-        </span>
+    <div className={`notes-file-row notes-tree-row ${active ? 'is-active' : ''}`} style={{ '--tree-depth': depth }} draggable onDragStart={event => onDragStart(event, item.id, kind)} onDragEnd={onDragEnd}>
+      <button type="button" className="notes-file-open" title={title} aria-current={active ? 'page' : undefined} onClick={() => onOpen(item.id)}>
+        <span className="notes-tree-icon">{kind === 'canvas' ? canvasIcon : noteIcon}</span>
+        <span className="notes-file-title">{title}</span>
       </button>
-      <button
-        type="button"
-        className="notes-open-beside"
-        aria-label={t('pages.notes.openBesideNamed', { title })}
-        title={t('pages.notes.openBeside')}
-        onClick={() => onOpenBeside(id)}
-      >
+      <button type="button" className="notes-open-beside" aria-label={t('pages.notes.openBesideNamed', { title })} title={t('pages.notes.openBeside')} onClick={() => onOpenBeside(item.id)}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5" /><path d="M10 4v12" /></svg>
       </button>
+      {onActions && <button type="button" className="notes-tree-more" aria-label={t('pages.notes.itemActions', { name: title })} onClick={onActions}>{moreIcon}</button>}
     </div>
   )
 }
 
-export function NotesExplorer({
-  notes,
-  activeNoteId,
-  query,
-  setQuery,
-  onOpen,
-  onOpenBeside,
-  onCreate,
-  onReorder,
-  onOpenCanvas,
-  onOpenCanvasBeside,
-  t
-}) {
+export function NotesExplorer({ notes, folders, canvases, activeFolderId, activeNoteId, query, setQuery, onOpen, onOpenBeside, onCreate, onCreateFolder, onCreateCanvas, onSelectFolder, onRenameFolder, onRenameCanvas, onMoveNote, onMoveCanvas, onDeleteFolder, onDeleteCanvas, onReorder, t }) {
+  const [expanded, setExpanded] = useState(() => new Set(folders.map(folder => folder.id)))
+  const [creating, setCreating] = useState(null)
+  const [name, setName] = useState('')
+  const [editing, setEditing] = useState(null)
   const [draggedNoteId, setDraggedNoteId] = useState(null)
+  const [draggedCanvasId, setDraggedCanvasId] = useState(null)
   const [dragOver, setDragOver] = useState(null)
+  const [menu, setMenu] = useState(null)
+  const [folderSelection, setFolderSelection] = useState({ id: undefined, documentId: activeNoteId })
+  const searching = Boolean(query.trim())
+  const knownFolders = new Set(folders.map(folder => folder.id))
+  const selectedFolderId = folderSelection.documentId === activeNoteId ? folderSelection.id : undefined
 
-  const renderNote = note => {
-    const excerpt = note.phrase
-      ? note.translation
-      : getEmptyMarkdownTemplate(note.text)
-        ? ''
-        : note.text?.trim().split('\n')[0]
-    const isOver = dragOver?.id === note.id && draggedNoteId !== note.id
+  const openFile = id => { setFolderSelection({ id: undefined, documentId: id }); onOpen(id) }
+  const openFileBeside = id => { setFolderSelection({ id: undefined, documentId: id }); onOpenBeside(id) }
+  const selectFolder = id => { setFolderSelection({ id, documentId: activeNoteId }); onSelectFolder(id) }
 
+  useEffect(() => {
+    if (!menu) return undefined
+    const close = event => {
+      if (!event.target.closest?.('.notes-tree-menu, .notes-tree-more')) setMenu(null)
+    }
+    const escape = event => { if (event.key === 'Escape') setMenu(null) }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', escape) }
+  }, [menu])
+
+  const beginCreate = type => { setQuery(''); setCreating(type); setName(''); setExpanded(current => new Set([...current, activeFolderId].filter(Boolean))) }
+  const finishCreate = event => {
+    event.preventDefault()
+    const title = name.trim()
+    if (!title) return
+    if (creating === 'folder') {
+      const id = onCreateFolder(title)
+      setFolderSelection({ id, documentId: activeNoteId })
+      setExpanded(current => new Set([...current, id, activeFolderId].filter(Boolean)))
+    } else onCreateCanvas(title)
+    setCreating(null)
+    setName('')
+  }
+  const finishRename = event => {
+    event.preventDefault()
+    const title = name.trim()
+    if (title) {
+      if (editing.kind === 'folder') onRenameFolder(editing.id, title)
+      else onRenameCanvas(editing.id, title)
+    }
+    setEditing(null)
+  }
+  const rename = (kind, item) => { setEditing({ kind, id: item.id }); setName(item.name) }
+  const actionsMenu = (kind, item) => menu?.kind === kind && menu.id === item.id && (
+    <div className="notes-tree-menu" role="menu">
+      <button type="button" role="menuitem" onClick={() => { setMenu(null); rename(kind, item) }}>{t('pages.notes.renameItem')}</button>
+      {!(kind === 'canvas' && item.id === CANVAS_DOCUMENT_ID) && <button type="button" role="menuitem" onClick={() => { setMenu(null); if (kind === 'folder') onDeleteFolder(item.id); else onDeleteCanvas(item.id) }}>{t('pages.notes.deleteItem')}</button>}
+    </div>
+  )
+
+  const renderDraft = folderId => creating && activeFolderId === folderId && (
+    <form className="notes-tree-draft" onSubmit={finishCreate} style={{ '--tree-depth': folderId ? (folderDepth(folderId) + 1) : 0 }}>
+      <input autoFocus aria-label={creating === 'folder' ? t('pages.notes.folderName') : t('pages.notes.canvasName')} placeholder={creating === 'folder' ? t('pages.notes.folderName') : t('pages.notes.canvasName')} value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setCreating(null) }} onBlur={event => { if (name.trim()) finishCreate(event); else setCreating(null) }} />
+    </form>
+  )
+  const folderDepth = id => {
+    let depth = 0
+    let current = folders.find(folder => folder.id === id)
+    const seen = new Set()
+    while (current?.parentId && !seen.has(current.id)) {
+      seen.add(current.id)
+      depth += 1
+      current = folders.find(folder => folder.id === current.parentId)
+    }
+    return depth
+  }
+  const renderChildren = (parentId, depth = 0, ancestors = new Set()) => {
+    const children = folders.filter(folder => folder.parentId === parentId && !ancestors.has(folder.id))
+    const visibleFolders = searching ? children.filter(folder => {
+      const matches = folder.name.toLowerCase().includes(query.toLowerCase())
+      const hasDescendant = id => folders.some(child => child.parentId === id && (child.name.toLowerCase().includes(query.toLowerCase()) || hasDescendant(child.id)))
+        || notes.some(note => note.folderId === id && getNoteTitle(note, t).toLowerCase().includes(query.toLowerCase()))
+        || canvases.some(canvas => canvas.folderId === id && (canvas.name || t('pages.notes.canvasDocument')).toLowerCase().includes(query.toLowerCase()))
+      return matches || hasDescendant(folder.id)
+    }) : children
     return (
-      <div
-        key={note.id}
-        className={`notes-file-dropzone ${isOver ? `is-drag-${dragOver.placement}` : ''}`}
-        onDragOver={event => {
-          if (!draggedNoteId || draggedNoteId === note.id) return
-          event.preventDefault()
-          const bounds = event.currentTarget.getBoundingClientRect()
-          setDragOver({ id: note.id, placement: event.clientY < bounds.top + bounds.height / 2 ? 'before' : 'after' })
-        }}
-        onDragLeave={() => {
-          if (dragOver?.id === note.id) setDragOver(null)
-        }}
-        onDrop={event => {
-          if (!draggedNoteId || draggedNoteId === note.id) return
-          event.preventDefault()
-          event.stopPropagation()
-          onReorder?.(draggedNoteId, note.id, dragOver?.placement ?? 'before')
-          setDraggedNoteId(null)
-          setDragOver(null)
-        }}
-      >
-        <ExplorerItem
-          id={note.id}
-          title={getNoteTitle(note, t)}
-          excerpt={excerpt}
-          isActive={activeNoteId === note.id}
-          isPhrase={Boolean(note.phrase)}
-          onOpen={onOpen}
-          onOpenBeside={onOpenBeside}
-          onDragStart={(event, id) => {
-            setDraggedNoteId(id)
-            event.dataTransfer.setData(NOTE_DRAG_TYPE, id)
-            event.dataTransfer.effectAllowed = 'copyMove'
-          }}
-          t={t}
-        />
-      </div>
+      <>
+        {visibleFolders.map(folder => {
+          const open = searching || expanded.has(folder.id)
+          return <div key={folder.id} className="notes-tree-folder">
+            <div className={`notes-folder-row notes-tree-row ${selectedFolderId === folder.id ? 'is-folder-selected' : ''} ${dragOver === folder.id ? 'is-folder-drop' : ''}`} style={{ '--tree-depth': depth }} onContextMenu={event => { event.preventDefault(); setMenu({ kind: 'folder', id: folder.id }) }} onDragOver={event => { if (draggedNoteId || draggedCanvasId) { event.preventDefault(); setDragOver(folder.id) } }} onDragLeave={() => setDragOver(null)} onDrop={event => { if (draggedNoteId || draggedCanvasId) { event.preventDefault(); if (draggedNoteId) onMoveNote(draggedNoteId, folder.id); else onMoveCanvas(draggedCanvasId, folder.id); setDraggedNoteId(null); setDraggedCanvasId(null); setDragOver(null); setExpanded(current => new Set([...current, folder.id])) } }}>
+              <button type="button" className="notes-folder-chevron" aria-label={`${open ? t('pages.notes.collapseFolder') : t('pages.notes.expandFolder')} ${folder.name}`} aria-expanded={open} onClick={() => setExpanded(current => { const next = new Set(current); if (next.has(folder.id)) next.delete(folder.id); else next.add(folder.id); return next })}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4 3 3 3-3" /></svg></button>
+              {editing?.kind === 'folder' && editing.id === folder.id ? <form className="notes-tree-rename" onSubmit={finishRename}><input autoFocus value={name} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setEditing(null) }} onBlur={finishRename} aria-label={t('pages.notes.folderName')} /></form> : <button type="button" className="notes-folder-name" title={t('pages.notes.renameHint')} aria-current={selectedFolderId === folder.id ? 'location' : undefined} onClick={() => { selectFolder(folder.id); setExpanded(current => new Set([...current, folder.id])) }} onDoubleClick={() => rename('folder', folder)} onKeyDown={event => { if (event.key === 'F2') rename('folder', folder) }}>{folderIcon}<span>{folder.name}</span></button>}
+              <button type="button" className="notes-tree-more" aria-label={t('pages.notes.itemActions', { name: folder.name })} onClick={() => setMenu({ kind: 'folder', id: folder.id })}>{moreIcon}</button>
+            </div>
+            {actionsMenu('folder', folder)}
+            {open && <div className="notes-tree-children" style={{ '--parent-depth': depth }}>{renderChildren(folder.id, depth + 1, new Set([...ancestors, folder.id]))}</div>}
+          </div>
+        })}
+        {canvases.filter(canvas => canvas.folderId === parentId && (!searching || (canvas.name || t('pages.notes.canvasDocument')).toLowerCase().includes(query.toLowerCase()))).map(canvas => editing?.kind === 'canvas' && editing.id === canvas.id
+          ? <form key={canvas.id} className="notes-tree-draft" style={{ '--tree-depth': depth }} onSubmit={finishRename}><input autoFocus value={name} onChange={event => setName(event.target.value)} onBlur={finishRename} onKeyDown={event => { if (event.key === 'Escape') setEditing(null) }} aria-label={t('pages.notes.canvasName')} /></form>
+          : <div key={canvas.id} className="notes-tree-canvas" onDoubleClick={() => rename('canvas', canvas)} onKeyDown={event => { if (event.key === 'F2') rename('canvas', canvas) }} onContextMenu={event => { event.preventDefault(); setMenu({ kind: 'canvas', id: canvas.id }) }}><ExplorerItem item={canvas} kind="canvas" depth={depth} active={activeNoteId === canvas.id} onOpen={openFile} onOpenBeside={openFileBeside} onDragStart={(event, id) => { setDraggedCanvasId(id); setDraggedNoteId(null); event.dataTransfer.setData('text/plain', id); event.dataTransfer.effectAllowed = 'move' }} onDragEnd={() => { setDraggedCanvasId(null); setDragOver(null) }} onActions={() => setMenu({ kind: 'canvas', id: canvas.id })} t={t} />{actionsMenu('canvas', canvas)}</div>)}
+        {notes.filter(note => (knownFolders.has(note.folderId) ? note.folderId : null) === parentId).map(note => <div key={note.id} className={`notes-file-dropzone ${dragOver === note.id ? 'is-drag-before' : ''}`} onDragOver={event => { if (draggedNoteId && draggedNoteId !== note.id) { event.preventDefault(); setDragOver(note.id) } }} onDragLeave={() => setDragOver(null)} onDrop={event => { if (draggedNoteId && draggedNoteId !== note.id) { event.preventDefault(); onMoveNote(draggedNoteId, parentId); onReorder?.(draggedNoteId, note.id); setDraggedNoteId(null); setDragOver(null) } }}><ExplorerItem item={note} kind="note" depth={depth} active={activeNoteId === note.id} onOpen={openFile} onOpenBeside={openFileBeside} onDragStart={(event, id) => { setDraggedNoteId(id); setDraggedCanvasId(null); event.dataTransfer.setData(NOTE_DRAG_TYPE, id); event.dataTransfer.effectAllowed = 'copyMove' }} onDragEnd={() => { setDraggedNoteId(null); setDragOver(null) }} t={t} /></div>)}
+        {renderDraft(parentId)}
+      </>
     )
   }
 
-  return (
-    <aside className="notes-explorer" aria-label={t('pages.notes.title')}>
-      <div className="notes-explorer-top">
-        <div className="notes-explorer-heading">
-          <h1>{t('pages.notes.title')}</h1>
-          <button
-            type="button"
-            className="notes-icon-button notes-create-button"
-            aria-label={t('pages.notes.newNote')}
-            title={t('pages.notes.newNote')}
-            onClick={onCreate}
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
-          </button>
-        </div>
-        <label className="notes-search">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg>
-          <span className="sr-only">{t('pages.notes.search')}</span>
-          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('pages.notes.search')} />
-          {query && (
-            <button type="button" aria-label={t('pages.notes.clearSearch')} onClick={() => setQuery('')}>
-              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
-            </button>
-          )}
-        </label>
-      </div>
-
-      <nav className="notes-explorer-list" aria-label={t('pages.notes.savedItems')}>
-        <div className="notes-explorer-group">
-          <div className={`notes-file-row ${activeNoteId === CANVAS_DOCUMENT_ID ? 'is-active' : ''}`}>
-            <button type="button" className={`notes-file-open ${activeNoteId === CANVAS_DOCUMENT_ID ? 'is-active' : ''}`} onClick={onOpenCanvas}>
-              <svg className="notes-canvas-file-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M8 3v14M3 8h5m0 4h9" /></svg>
-              <span className="notes-file-copy"><span className="notes-file-title">{t('pages.notes.canvasDocument')}</span></span>
-            </button>
-            <button
-              type="button"
-              className="notes-open-beside"
-              aria-label={t('pages.notes.openCanvasBeside')}
-              title={t('pages.notes.openCanvasBeside')}
-              onClick={onOpenCanvasBeside}
-            >
-              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5" /><path d="M10 4v12" /></svg>
-            </button>
-          </div>
-        </div>
-
-        <section className="notes-explorer-group notes-files">
-          {notes.map(renderNote)}
-        </section>
-        {notes.length === 0 && (
-          <p className="notes-explorer-empty">
-            {query ? t('pages.notes.noSearchResults') : t('pages.notes.emptyDescription')}
-          </p>
-        )}
-      </nav>
-    </aside>
-  )
+  return <aside className="notes-explorer" aria-label={t('pages.notes.title')}>
+    <div className="notes-explorer-top">
+      <div className="notes-explorer-heading"><h1>{t('pages.notes.title')}</h1><div className="notes-explorer-actions">
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newNote')} title={t('pages.notes.newNote')} onClick={onCreate}>{noteIcon}</button>
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newFolder')} title={t('pages.notes.newFolder')} onClick={() => beginCreate('folder')}>{folderIcon}</button>
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newCanvas')} title={t('pages.notes.newCanvas')} onClick={() => beginCreate('canvas')}>{canvasIcon}</button>
+      </div></div>
+      <label className="notes-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg><span className="sr-only">{t('pages.notes.search')}</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('pages.notes.search')} />{query && <button type="button" aria-label={t('pages.notes.clearSearch')} onClick={() => setQuery('')}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg></button>}</label>
+    </div>
+    <nav className="notes-explorer-list" aria-label={t('pages.notes.savedItems')}>
+      <button type="button" className={`notes-root-row ${selectedFolderId === null ? 'is-folder-selected' : ''} ${dragOver === 'root' ? 'is-folder-drop' : ''}`} aria-current={selectedFolderId === null ? 'location' : undefined} onClick={() => selectFolder(null)} onDragOver={event => { if (draggedNoteId || draggedCanvasId) { event.preventDefault(); setDragOver('root') } }} onDragLeave={() => setDragOver(null)} onDrop={event => { event.preventDefault(); if (draggedNoteId) onMoveNote(draggedNoteId, null); if (draggedCanvasId) onMoveCanvas(draggedCanvasId, null); setDraggedNoteId(null); setDraggedCanvasId(null); setDragOver(null) }}>{t('pages.notes.allNotes')}</button>
+      {renderChildren(null)}
+      {notes.length === 0 && canvases.length === 0 && folders.length === 0 && <p className="notes-explorer-empty">{query ? t('pages.notes.noSearchResults') : t('pages.notes.emptyDescription')}</p>}
+    </nav>
+  </aside>
 }

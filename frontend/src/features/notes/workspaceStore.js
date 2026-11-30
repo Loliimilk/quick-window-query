@@ -2,8 +2,8 @@ export const CANVAS_DOCUMENT_ID = 'canvas:english'
 
 const STORAGE_KEY = 'qwq.notes.workspace.v1'
 
-function isDocumentIdValid(id, notes) {
-  return id === CANVAS_DOCUMENT_ID || notes.some(note => note.id === id)
+function isDocumentIdValid(id, notes, canvasIds) {
+  return canvasIds.includes(id) || notes.some(note => note.id === id)
 }
 
 function defaultDocumentId(notes, preferredNoteId) {
@@ -14,9 +14,9 @@ function defaultDocumentId(notes, preferredNoteId) {
   return notes.find(note => note.phrase)?.id ?? notes[0]?.id ?? CANVAS_DOCUMENT_ID
 }
 
-function normalizePane(pane, notes, fallbackId) {
+function normalizePane(pane, notes, fallbackId, canvasIds) {
   const tabs = Array.isArray(pane?.tabs)
-    ? [...new Set(pane.tabs.filter(id => isDocumentIdValid(id, notes)))]
+    ? [...new Set(pane.tabs.filter(id => isDocumentIdValid(id, notes, canvasIds)))]
     : []
   const nextTabs = tabs.length > 0 ? tabs : (fallbackId ? [fallbackId] : [])
   const activeId = nextTabs.includes(pane?.activeId) ? pane.activeId : nextTabs[0] ?? null
@@ -24,12 +24,12 @@ function normalizePane(pane, notes, fallbackId) {
   return { tabs: nextTabs, activeId }
 }
 
-export function normalizeWorkspace(value, notes, preferredNoteId = null) {
+export function normalizeWorkspace(value, notes, preferredNoteId = null, canvasIds = [CANVAS_DOCUMENT_ID]) {
   const fallbackId = defaultDocumentId(notes, preferredNoteId)
   const source = value && typeof value === 'object' ? value : {}
-  const primary = normalizePane(source.primary, notes, fallbackId)
+  const primary = normalizePane(source.primary, notes, fallbackId, canvasIds)
   const secondary = source.secondary
-    ? normalizePane(source.secondary, notes, null)
+    ? normalizePane(source.secondary, notes, null, canvasIds)
     : null
 
   return {
@@ -39,14 +39,14 @@ export function normalizeWorkspace(value, notes, preferredNoteId = null) {
   }
 }
 
-export function readWorkspace(notes, preferredNoteId = null) {
+export function readWorkspace(notes, preferredNoteId = null, canvasIds = [CANVAS_DOCUMENT_ID]) {
   if (typeof window === 'undefined') {
-    return normalizeWorkspace(null, notes, preferredNoteId)
+    return normalizeWorkspace(null, notes, preferredNoteId, canvasIds)
   }
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
-    const workspace = normalizeWorkspace(raw ? JSON.parse(raw) : null, notes, preferredNoteId)
+    const workspace = normalizeWorkspace(raw ? JSON.parse(raw) : null, notes, preferredNoteId, canvasIds)
     if (!preferredNoteId || !notes.some(note => note.id === preferredNoteId)) return workspace
 
     const tabs = workspace.primary.tabs.includes(preferredNoteId)
@@ -59,15 +59,15 @@ export function readWorkspace(notes, preferredNoteId = null) {
       activePane: 'primary'
     }
   } catch {
-    return normalizeWorkspace(null, notes, preferredNoteId)
+    return normalizeWorkspace(null, notes, preferredNoteId, canvasIds)
   }
 }
 
-export function writeWorkspace(workspace, notes) {
+export function writeWorkspace(workspace, notes, canvasIds = [CANVAS_DOCUMENT_ID]) {
   if (typeof window === 'undefined') return
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeWorkspace(workspace, notes)))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeWorkspace(workspace, notes, null, canvasIds)))
   } catch {
     return
   }
