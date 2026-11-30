@@ -1,0 +1,121 @@
+.notes-graph-view{
+  --graph-hover-transition: 320ms ease-out;
+  --graph-label-transition: 560ms cubic-bezier(.2, .8, .3, 1);
+  --graph-collision-transition: 220ms cubic-bezier(.22, 1, .36, 1);
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: #1a1a1a;
+}
+
+.notes-graph-svg{
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.notes-graph-svg.is-panning{ cursor: grabbing; }
+
+.notes-graph-edges line{
+  stroke: #626262;
+  stroke-width: var(--graph-edge-width, 1);
+  opacity: .76;
+  vector-effect: non-scaling-stroke;
+  transition:
+    opacity var(--graph-hover-transition),
+    stroke var(--graph-hover-transition),
+    x1 var(--graph-collision-transition),
+    y1 var(--graph-collision-transition),
+    x2 var(--graph-collision-transition),
+    y2 var(--graph-collision-transition);
+}
+
+.notes-graph-svg[data-highlighted="true"] .notes-graph-edges line{ opacity: .1; }
+.notes-graph-svg[data-highlighted="true"] .notes-graph-edges line[data-related="true"]{
+  stroke: #8e73bc;
+  stroke-width: 1.25;
+  opacity: .82;
+}
+
+.notes-graph-node{
+  cursor: pointer;
+  outline: none;
+  opacity: 1;
+  transition: opacity var(--graph-hover-transition), transform var(--graph-collision-transition);
+}
+.notes-graph-node[data-dimmed="true"]{ opacity: .55; }
+.notes-graph-node[data-dragging="true"]{ cursor: grabbing; transition: opacity var(--graph-hover-transition), transform 0s; }
+.notes-graph-svg[data-physics-active="true"] .notes-graph-node,
+.notes-graph-svg[data-physics-active="true"] .notes-graph-edges line{ transition: none; }
+.notes-graph-hit{ fill: transparent; }
+.notes-graph-dot{ fill: #bdbdbd; transition: fill var(--graph-hover-transition), transform var(--graph-hover-transition); transform-box: fill-box; transform-origin: center; }
+.notes-graph-node[data-active="true"] .notes-graph-dot{ fill: #9868e8; transform: scale(1.18); }
+.notes-graph-node[data-related="true"]:not([data-active="true"]) .notes-graph-dot{ fill: #a8a3b3; }
+.notes-graph-node:focus-visible .notes-graph-hit{ stroke: #9868e8; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.notes-graph-node text{
+  fill: #d5d5d5;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 13px;
+  transition: fill var(--graph-hover-transition), transform var(--graph-label-transition);
+  pointer-events: auto;
+  cursor: pointer;
+  paint-order: stroke;
+  stroke: #1a1a1a;
+  stroke-linejoin: round;
+  stroke-width: 3px;
+}
+.notes-graph-node .notes-graph-label-hit{
+  fill: transparent;
+  stroke: none;
+  opacity: 0;
+  pointer-events: all;
+}
+.notes-graph-node[data-active="true"] text:not(.notes-graph-label-hit){ fill: #f2eff8; transform: translateY(8px); }
+.notes-graph-node[data-related="true"]:not([data-active="true"]) text:not(.notes-graph-label-hit){ fill: #d2cfda; }
+
+.notes-graph-controls{ z-index: 2; }
+
+@media (max-width: 520px){
+  .notes-graph-controls{ right: 7px; bottom: 7px; }
+}
+
+@media (prefers-reduced-motion: reduce){
+  .notes-graph-dot,
+  .notes-graph-node text,
+  .notes-graph-node,
+  .notes-graph-node[data-dragging="true"],
+  .notes-graph-edges line{ transition: none; }
+}
+
+.notes-graph-settings{ position:absolute; top:12px; right:12px; z-index:4; font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#e4e4e4; }
+.notes-graph-settings-toggle{ display:grid; place-items:center; margin-left:auto; width:32px; height:32px; border:1px solid #505050; border-radius:6px; background:#292929; color:#c8c8c8; cursor:pointer; }
+.notes-graph-settings-toggle:hover,.notes-graph-settings-toggle[aria-expanded="true"]{ background:#383838; color:#fff; }
+.notes-graph-settings-toggle:focus-visible,.notes-graph-settings-panel button:focus-visible,.notes-graph-settings-panel input:focus-visible,.notes-graph-settings-panel summary:focus-visible{ outline:2px solid #a99ad4; outline-offset:2px; }
+.notes-graph-settings-toggle svg{ width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linejoin:round; }
+.notes-graph-settings-panel{ position:absolute; right:0; top:39px; width:264px; max-height:min(610px,calc(100vh - 115px)); overflow:auto; background:#272727; border:1px solid #464646; border-radius:8px; box-shadow:0 10px 28px #0007; }
+.notes-graph-settings-head{ display:flex; align-items:center; justify-content:space-between; padding:12px 14px; }
+.notes-graph-settings-head strong{ font-size:13px; font-weight:600; }
+.notes-graph-settings-head button{ border:0; padding:3px 0; background:none; color:#aaa; cursor:pointer; font:inherit; }
+.notes-graph-settings-head button:hover{ color:#fff; }
+.notes-graph-settings-panel details{ border-top:1px solid #3a3a3a; }
+.notes-graph-settings-panel summary{ padding:11px 14px; cursor:pointer; font-weight:600; list-style:none; }
+.notes-graph-settings-panel summary::-webkit-details-marker{ display:none; }
+.notes-graph-settings-panel summary::before{ content:'›'; display:inline-block; width:15px; color:#aaa; font-size:18px; line-height:10px; transform:translateY(1px); }
+.notes-graph-settings-panel details[open] summary::before{ transform:translateY(1px) rotate(90deg); }
+.notes-graph-settings-section{ display:grid; gap:16px; padding:3px 14px 17px; }
+.notes-graph-search{ width:100%; padding:8px 10px; border:1px solid #444; border-radius:5px; background:#323232; color:#eee; font:inherit; }
+.notes-graph-search::placeholder{ color:#aaa; }
+.notes-graph-toggle{ display:flex; justify-content:space-between; align-items:center; gap:12px; cursor:pointer; }
+.notes-graph-toggle input{ accent-color:#a99ad4; width:16px; height:16px; margin:0; cursor:pointer; }
+.notes-graph-setting{ display:grid; gap:7px; }
+.notes-graph-setting>span{ display:flex; justify-content:space-between; gap:8px; }
+.notes-graph-setting output{ color:#aaa; font-variant-numeric:tabular-nums; }
+.notes-graph-setting input{ width:100%; margin:0; accent-color:#a99ad4; cursor:pointer; }
+@media(max-width:520px){ .notes-graph-settings{ right:7px; top:7px; } .notes-graph-settings-panel{ max-width:calc(100vw - 105px); } }

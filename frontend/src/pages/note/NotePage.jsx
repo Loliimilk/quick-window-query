@@ -6,6 +6,7 @@ import { createCanvasDocument, createFolder, readExplorer, writeExplorer } from 
 import { matchesNote } from '../../features/notes/noteSelectors.js'
 import {
   CANVAS_DOCUMENT_ID,
+  GRAPH_DOCUMENT_ID,
   normalizeWorkspace,
   readWorkspace,
   writeWorkspace,
@@ -20,6 +21,7 @@ import './styles/explorer.css'
 import './styles/workspace.css'
 import './styles/editor.css'
 import './styles/canvas.css'
+import './styles/graph.css'
 import './styles/responsive.css'
 
 function NotePage({
@@ -174,6 +176,7 @@ function NotePage({
         setQuery={setQuery}
         onOpen={openDocument}
         onOpenBeside={createNoteBeside}
+        onOpenGraph={() => openDocument(GRAPH_DOCUMENT_ID)}
         onCreate={createNote}
         onCreateFolder={createFolderHere}
         onCreateCanvas={createCanvasHere}

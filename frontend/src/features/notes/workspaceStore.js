@@ -1,9 +1,10 @@
 export const CANVAS_DOCUMENT_ID = 'canvas:english'
+export const GRAPH_DOCUMENT_ID = 'graph:all'
 
 const STORAGE_KEY = 'qwq.notes.workspace.v1'
 
 function isDocumentIdValid(id, notes, canvasIds) {
-  return canvasIds.includes(id) || notes.some(note => note.id === id)
+  return id === GRAPH_DOCUMENT_ID || canvasIds.includes(id) || notes.some(note => note.id === id)
 }
 
 function defaultDocumentId(notes, preferredNoteId) {
