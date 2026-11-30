@@ -5,6 +5,7 @@ import {
   readNotes,
   writeNotes
 } from './noteStore.js'
+import { readExplorer } from './explorerStore.js'
 
 export function useNotes() {
   const [notes, setNotes] = useState(() => readNotes())
@@ -19,7 +20,7 @@ export function useNotes() {
   }, [])
 
   const handleAddPhraseToNotes = useCallback(sentence => {
-    const phraseNote = createPhraseNote(sentence)
+    const phraseNote = createPhraseNote(sentence, readExplorer().activeFolderId)
     const existingNote = notes.find(note =>
       note.source === phraseNote.source && note.sourceId === phraseNote.sourceId
     )
@@ -44,8 +45,8 @@ export function useNotes() {
     return existingNote?.id ?? phraseNote.id
   }, [commitNotes, notes])
 
-  const handleCreateNote = useCallback((text = '', title = '') => {
-    const note = createManualNote(text, title)
+  const handleCreateNote = useCallback((text = '', title = '', folderId = null) => {
+    const note = createManualNote(text, title, folderId)
     commitNotes(currentNotes => [note, ...currentNotes])
     return note.id
   }, [commitNotes])

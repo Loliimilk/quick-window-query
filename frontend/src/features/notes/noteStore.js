@@ -55,6 +55,7 @@ function normalizeNote(note) {
     id: String(note.id),
     source: typeof note.source === 'string' ? note.source : 'manual',
     sourceId: note.sourceId == null ? null : String(note.sourceId),
+    folderId: typeof note.folderId === 'string' ? note.folderId : null,
     title: typeof note.title === 'string' ? note.title : '',
     phrase: typeof note.phrase === 'string' ? note.phrase : '',
     parts: Array.isArray(note.parts)
@@ -100,13 +101,14 @@ export function writeNotes(notes) {
   }
 }
 
-export function createPhraseNote(sentence) {
+export function createPhraseNote(sentence, folderId = null) {
   const now = getNow()
 
   return {
     id: `note-default-${sentence.id}`,
     source: 'default',
     sourceId: String(sentence.id),
+    folderId,
     phrase: getSentenceText(sentence),
     parts: sentence.parts.map(part => ({ text: part.text })),
     translation: sentence.translation,
@@ -122,13 +124,14 @@ export function createPhraseNote(sentence) {
   }
 }
 
-export function createManualNote(text = '', title = '') {
+export function createManualNote(text = '', title = '', folderId = null) {
   const now = getNow()
 
   return {
     id: createId('note'),
     source: 'manual',
     sourceId: null,
+    folderId,
     title,
     phrase: '',
     parts: [],

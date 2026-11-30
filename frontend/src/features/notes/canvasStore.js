@@ -1,4 +1,6 @@
 const STORAGE_KEY = 'qwq.notes.canvas.v1'
+const COLLECTION_KEY = 'qwq.notes.canvases.v1'
+const LEGACY_CANVAS_ID = 'canvas:english'
 const MIN_SCALE = 0.35
 const MAX_SCALE = 2.5
 
@@ -81,6 +83,34 @@ export function writeCanvas(canvas) {
   } catch {
     return
   }
+}
+
+export function readCanvases() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(COLLECTION_KEY) ?? 'null')
+    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+      return {
+        [LEGACY_CANVAS_ID]: normalizeCanvas(stored[LEGACY_CANVAS_ID] ?? readCanvas()),
+        ...Object.fromEntries(Object.entries(stored).map(([id, value]) => [id, normalizeCanvas(value)]))
+      }
+    }
+  } catch { /* Preserve the old canvas if the new collection is invalid. */ }
+  return { [LEGACY_CANVAS_ID]: readCanvas() }
+}
+
+export function writeCanvases(canvases) {
+  try {
+    const normalized = Object.fromEntries(Object.entries(canvases).map(([id, value]) => [id, normalizeCanvas(value)]))
+    window.localStorage.setItem(COLLECTION_KEY, JSON.stringify(normalized))
+    if (normalized[LEGACY_CANVAS_ID]) writeCanvas(normalized[LEGACY_CANVAS_ID])
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function emptyCanvas() {
+  return normalizeCanvas(null)
 }
 
 export function createCanvasNode(type, options = {}) {
