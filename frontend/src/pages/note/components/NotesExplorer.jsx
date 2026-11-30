@@ -6,6 +6,7 @@ import { CANVAS_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
 const folderIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5h5l1.8 2h8.2v8.5h-15z" /></svg>
 const canvasIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M8 3v14M3 8h5m0 4h9" /></svg>
 const noteIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3" /></svg>
+const graphIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 7.5 2.8M6 14l7.5-2.8" /><circle cx="4" cy="5.5" r="2" /><circle cx="4" cy="14.5" r="2" /><circle cx="16" cy="10" r="2" /></svg>
 const moreIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="16" cy="10" r="1" /></svg>
 
 function ExplorerItem({ item, kind, depth, active, onOpen, onOpenBeside, onDragStart, onDragEnd, onActions, t }) {
@@ -26,7 +27,7 @@ function ExplorerItem({ item, kind, depth, active, onOpen, onOpenBeside, onDragS
   )
 }
 
-export function NotesExplorer({ notes, folders, canvases, activeFolderId, activeNoteId, query, setQuery, onOpen, onOpenBeside, onCreate, onCreateFolder, onCreateCanvas, onSelectFolder, onRenameFolder, onRenameCanvas, onMoveNote, onMoveCanvas, onDeleteFolder, onDeleteCanvas, onReorder, t }) {
+export function NotesExplorer({ notes, folders, canvases, activeFolderId, activeNoteId, query, setQuery, onOpen, onOpenBeside, onOpenGraph, onCreate, onCreateFolder, onCreateCanvas, onSelectFolder, onRenameFolder, onRenameCanvas, onMoveNote, onMoveCanvas, onDeleteFolder, onDeleteCanvas, onReorder, t }) {
   const [expanded, setExpanded] = useState(() => new Set(folders.map(folder => folder.id)))
   const [creating, setCreating] = useState(null)
   const [name, setName] = useState('')
@@ -139,6 +140,7 @@ export function NotesExplorer({ notes, folders, canvases, activeFolderId, active
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newNote')} title={t('pages.notes.newNote')} onClick={onCreate}>{noteIcon}</button>
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newFolder')} title={t('pages.notes.newFolder')} onClick={() => beginCreate('folder')}>{folderIcon}</button>
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newCanvas')} title={t('pages.notes.newCanvas')} onClick={() => beginCreate('canvas')}>{canvasIcon}</button>
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.openGraph')} title={t('pages.notes.openGraph')} onClick={onOpenGraph}>{graphIcon}</button>
       </div></div>
       <label className="notes-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg><span className="sr-only">{t('pages.notes.search')}</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('pages.notes.search')} />{query && <button type="button" aria-label={t('pages.notes.clearSearch')} onClick={() => setQuery('')}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg></button>}</label>
     </div>

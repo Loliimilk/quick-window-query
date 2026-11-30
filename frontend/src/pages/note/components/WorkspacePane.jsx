@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
-import { CANVAS_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
+import { CANVAS_DOCUMENT_ID, GRAPH_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
 import CanvasView from './CanvasView.jsx'
+import GraphView from './GraphView.jsx'
 import NoteEditor from './NoteEditor.jsx'
 
 export function WorkspacePane({
@@ -38,8 +39,9 @@ export function WorkspacePane({
           {(pane?.tabs ?? []).map(docId => {
             const canvasDocument = canvasDocuments.find(item => item.id === docId)
             const isCanvas = Boolean(canvasDocument)
+            const isGraph = docId === GRAPH_DOCUMENT_ID
             const note = isCanvas ? null : notes.find(item => item.id === docId)
-            const label = canvasDocument ? (canvasDocument.name || t('pages.notes.canvasDocument')) : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
+            const label = isGraph ? t('pages.notes.graphView') : canvasDocument ? (canvasDocument.name || t('pages.notes.canvasDocument')) : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
 
             return (
               <div key={docId} className={`notes-document-tab ${activeId === docId ? 'is-active' : ''}`}>
@@ -104,7 +106,16 @@ export function WorkspacePane({
       </header>
 
       <div className="notes-pane-content" onFocusCapture={() => onSetActivePane(paneKey)}>
-        {canvasDocuments.some(item => item.id === activeId) ? (
+        {activeId === GRAPH_DOCUMENT_ID ? (
+          <GraphView
+            notes={notes}
+            canvasDocuments={canvasDocuments}
+            canvases={canvases}
+            onOpenDocument={onOpenDocument}
+            paneKey={paneKey}
+            t={t}
+          />
+        ) : canvasDocuments.some(item => item.id === activeId) ? (
           <CanvasView
             canvas={canvases[activeId] ?? { nodes: [], edges: [], viewport: { x: 0, y: 0, scale: 1 } }}
             setCanvas={update => setCanvasFor(activeId, update)}
