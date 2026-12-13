@@ -147,13 +147,15 @@
   gap: 8px;
   min-height: 31px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--notes-border);
+  background: rgba(255, 255, 255, 0.018);
+  border-bottom: 1px solid #505050;
+  border-radius: 6px 6px 0 0;
   cursor: grab;
 }
 
 .notes-canvas-node-head:active{ cursor: grabbing; }
 
-.notes-canvas-node-kind{ overflow: hidden; color: #c8c8c8; font-size: 10px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.notes-canvas-node-kind{ overflow: hidden; color: #cecece; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 
 .notes-canvas-node-remove{
   display: inline-flex;
@@ -179,8 +181,8 @@
   margin: 0 0 5px;
   overflow: hidden;
   color: #f3f3f3;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
   line-height: 1.4;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -212,6 +214,16 @@
 }
 
 .notes-canvas-insight{ color: #c3c3c3; }
+
+.notes-canvas-preview-heading{
+  color: #efefef;
+  font-size: 1.1em;
+  font-weight: 650;
+}
+
+.notes-canvas-preview-link{ color: #c9b9eb; text-decoration: underline; text-underline-offset: 2px; }
+.notes-canvas-preview-code{ color: #dfdfdf; font-family: Consolas, "Courier New", monospace; white-space: pre-wrap; }
+.notes-canvas-preview-rule{ display: inline-block; width: 100%; border-top: 1px solid #676767; vertical-align: middle; }
 
 .notes-canvas-open{
   margin-top: 8px;
