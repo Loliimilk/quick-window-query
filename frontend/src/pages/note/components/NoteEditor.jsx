@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { setSelectedCompletion, startCompletion } from '@codemirror/autocomplete'
 import { getGrammarCategory } from '../../../grammar/categories.js'
-import { findLinkedNote, getWikiTargets } from '../../../features/notes/wikiLinks.js'
+import { findLinkedNote, getNoteLinkTitle, getWikiTargets } from '../../../features/notes/wikiLinks.js'
 import { getEditableMarkdown } from '../../../features/notes/markdownTemplates.js'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
 import { createMarkdownEditor, toggleInlineMarkup } from '../editor/markdownLivePreview.js'
@@ -40,10 +41,13 @@ function NoteSentenceText({ note, activeExplanationId, onHoverExplanation }) {
 }
 
 
-export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t }) {
+export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote, onOpenNote, t }) {
   const [hoveredExplanationId, setHoveredExplanationId] = useState(null)
   const activeExplanationId = hoveredExplanationId
   const [markdownMenu, setMarkdownMenu] = useState(null)
+  const [externalLink, setExternalLink] = useState(null)
+  const externalLinkDialogRef = useRef(null)
+  const externalLinkTitleId = useId()
   const markdownMenuRef = useRef(null)
   const editorHostRef = useRef(null)
   const editorViewRef = useRef(null)
@@ -54,16 +58,27 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
     otherNote.id !== note.id
       && getWikiTargets(otherNote.text).some(target => findLinkedNote(target, notes)?.id === note.id)
   ), [note.id, notes])
+  const canvasLinks = useMemo(() => canvasDocuments.map(canvas => ({
+    id: canvas.id,
+    title: `${canvas.name || t('pages.notes.canvasDocument')}.canvas`
+  })), [canvasDocuments, t])
   const openWikiLink = useCallback(target => {
     const linkedNote = findLinkedNote(target, notes)
-    if (linkedNote) onOpenNote(linkedNote.id)
-  }, [notes, onOpenNote])
+    const linkedCanvas = canvasLinks.find(canvas => canvas.title.toLowerCase() === target.toLowerCase())
+    const id = linkedNote?.id ?? linkedCanvas?.id
+    if (id) onOpenNote(id)
+  }, [notes, canvasLinks, onOpenNote])
+  const wikiTitles = useMemo(() => [...new Set([
+    ...notes.filter(item => item.id !== note.id).map(getNoteLinkTitle).filter(Boolean),
+    ...canvasLinks.map(canvas => canvas.title)
+  ])], [notes, note.id, canvasLinks])
   const title = note.phrase && !note.title?.trim() ? note.phrase : note.title ?? ''
   const editorConfigRef = useRef({
     markdown,
     noteId: note.id,
     onUpdateNote,
     onOpenWikiLink: openWikiLink,
+    wikiTitles,
     placeholderText: t('pages.notes.notePlaceholder'),
     ariaLabel: t('pages.notes.noteText'),
     codeCopyLabels: {
@@ -79,6 +94,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       noteId: note.id,
       onUpdateNote,
       onOpenWikiLink: openWikiLink,
+      wikiTitles,
       placeholderText: t('pages.notes.notePlaceholder'),
       ariaLabel: t('pages.notes.noteText'),
       codeCopyLabels: {
@@ -87,7 +103,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
         failed: t('pages.notes.copyCodeFailed')
       }
     }
-  }, [markdown, note.id, onUpdateNote, openWikiLink, t])
+  }, [markdown, note.id, onUpdateNote, openWikiLink, wikiTitles, t])
 
   useLayoutEffect(() => {
     const host = editorHostRef.current
@@ -99,6 +115,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       ariaLabel: config.ariaLabel,
       getCodeCopyLabels: () => editorConfigRef.current.codeCopyLabels,
       onOpenWikiLink: target => editorConfigRef.current.onOpenWikiLink(target),
+      getWikiTitles: () => editorConfigRef.current.wikiTitles,
       onChange: text => {
         if (suppressEditorChangeRef.current) return
         const current = editorConfigRef.current
@@ -156,6 +173,34 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       pendingSelectionRef.current = null
     })
   }, [])
+
+  useLayoutEffect(() => {
+    if (externalLink) externalLinkDialogRef.current.showModal()
+  }, [externalLink])
+
+  const insertExternalLink = event => {
+    event.preventDefault()
+    const input = event.currentTarget.elements.namedItem('url')
+    let url
+    try {
+      url = new URL(input.value.trim())
+      if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError()
+    } catch {
+      input.setCustomValidity(t('pages.notes.markdownMenu.urlInvalid'))
+      input.reportValidity()
+      return
+    }
+
+    const view = editorViewRef.current
+    const { start, end } = externalLink
+    const label = view.state.sliceDoc(start, end).replace(/[\\[\]]/g, character => '\\' + character).replace(/\r?\n/g, ' ') || url.href
+    const destination = url.href.replace(/\(/g, '%28').replace(/\)/g, '%29')
+    const insert = `[${label}](${destination})`
+    view.dispatch({ changes: { from: start, to: end, insert } })
+    externalLinkDialogRef.current.close()
+    setExternalLink(null)
+    restoreSelection(start + insert.length, start + insert.length)
+  }
 
   useEffect(() => {
     if (markdown !== (note.text ?? '')) onUpdateNote(note.id, { text: markdown })
@@ -241,6 +286,13 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
       <div
         className={`notes-editor-document ${note.phrase ? 'has-phrase' : ''} ${(note.explanations?.length ?? 0) > 0 ? 'has-insights' : ''}`}
         onContextMenu={openMarkdownMenu}
+        onMouseMoveCapture={event => {
+          const option = event.target.closest?.('.cm-tooltip-autocomplete [role="option"]')
+          if (!option) return
+          const index = Number(option.id.match(/-(\d+)$/)?.[1])
+          const view = editorViewRef.current
+          if (Number.isInteger(index) && view) view.dispatch({ effects: setSelectedCompletion(index) })
+        }}
         onClick={event => {
           if (event.target.closest?.('input, button, a, summary, select, .cm-editor, .notes-editor-insights')) return
           if (window.getSelection()?.toString()) return
@@ -319,6 +371,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
           position={markdownMenu}
           menuRef={markdownMenuRef}
           onRestoreSelection={restoreSelection}
+          onExternalLink={setExternalLink}
           onInlineFormat={(marker, start, end) => {
             const view = editorViewRef.current
             if (!view) return false
@@ -342,10 +395,34 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
               scrollIntoView: true
             })
             view.focus()
+            if (nextText.slice(start - 2, start) === '[[') startCompletion(view)
           }}
           onClose={() => setMarkdownMenu(null)}
           t={t}
         />
+      )}
+      {externalLink && (
+        <dialog
+          ref={externalLinkDialogRef}
+          className="notes-link-dialog"
+          aria-labelledby={externalLinkTitleId}
+          onClose={() => {
+            setExternalLink(null)
+            restoreSelection(externalLink.start, externalLink.end)
+          }}
+        >
+          <form onSubmit={insertExternalLink}>
+            <h2 id={externalLinkTitleId}>{t('pages.notes.markdownMenu.externalLink')}</h2>
+            <label>
+              {t('pages.notes.markdownMenu.urlPrompt')}
+              <input name="url" type="url" placeholder="https://example.com" required onInput={event => event.currentTarget.setCustomValidity('')} />
+            </label>
+            <div className="notes-link-dialog-actions">
+              <button type="button" onClick={() => externalLinkDialogRef.current.close()}>{t('pages.notes.markdownMenu.cancel')}</button>
+              <button type="submit">{t('pages.notes.markdownMenu.insertLink')}</button>
+            </div>
+          </form>
+        </dialog>
       )}
     </article>
   )

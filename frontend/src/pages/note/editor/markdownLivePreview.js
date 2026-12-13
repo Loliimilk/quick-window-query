@@ -1,7 +1,8 @@
 import { history, historyKeymap, defaultKeymap } from '@codemirror/commands'
+import { autocompletion } from '@codemirror/autocomplete'
 import { markdown, markdownKeymap } from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
-import { Strikethrough } from '@lezer/markdown'
+import { Autolink, Strikethrough } from '@lezer/markdown'
 import { EditorSelection, EditorState, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, placeholder } from '@codemirror/view'
 
@@ -292,18 +293,37 @@ function buildLivePreviewDecorations(view, getCodeCopyLabels) {
           decorations.push(Decoration.line({ class: 'cm-md-horizontal-rule' }).range(line.from))
           replaceSyntax(node.from, node.to)
         }
+      } else if (node.name === 'URL' && !chain.some(parent => parent.name === 'Link' || parent.name === 'Image')) {
+        const url = doc.sliceString(node.from, node.to)
+        if (/^https?:\/\//i.test(url)) decorations.push(Decoration.mark({
+          class: 'cm-md-link',
+          attributes: { 'data-external-link': url }
+        }).range(node.from, node.to))
       } else if (node.name === 'Link') {
         const linkMarks = cursor.node.getChildren('LinkMark')
         if (linkMarks.length > 1 && linkMarks[0].to < linkMarks[1].from) {
-          decorations.push(Decoration.mark({ class: 'cm-md-link' }).range(linkMarks[0].to, linkMarks[1].from))
+          const url = cursor.node.getChildren('URL').find(item => item.from >= linkMarks[1].to)
+          decorations.push(Decoration.mark({
+            class: 'cm-md-link',
+            attributes: url ? { 'data-external-link': doc.sliceString(url.from, url.to) } : {}
+          }).range(linkMarks[0].to, linkMarks[1].from))
         }
       }
 
-      if (node.name === 'Blockquote') {
-        decorations.push(Decoration.mark({ class: 'cm-md-blockquote' }).range(node.from, node.to))
+      if (node.name === 'Blockquote' && !chain.slice(0, -1).some(parent => parent.name === 'Blockquote')) {
+        const first = doc.lineAt(node.from).number
+        const last = doc.lineAt(node.to - 1).number
+        for (let number = first; number <= last; number += 1) {
+          decorations.push(Decoration.line({ class: 'cm-md-blockquote' }).range(doc.line(number).from))
+        }
       }
 
-      if (hiddenSyntaxNodes.has(node.name)) {
+      const linkParent = chain.at(-2)
+      const linkLabelEnd = linkParent?.name === 'Link'
+        ? linkParent.syntaxNode.getChildren('LinkMark')[1]?.from
+        : undefined
+      const isLinkLabelUrl = node.name === 'URL' && linkLabelEnd !== undefined && node.to <= linkLabelEnd
+      if (hiddenSyntaxNodes.has(node.name) && !isLinkLabelUrl) {
         const listMarker = node.name === 'ListMark' ? doc.sliceString(node.from, node.to) : ''
         const isOrderedMarker = /^\d+[.)]$/.test(listMarker)
         const semanticParent = [...chain.slice(0, -1)].reverse().find(item =>
@@ -356,7 +376,10 @@ function buildLivePreviewDecorations(view, getCodeCopyLabels) {
       const labelFrom = from + labelOffset
       const labelTo = labelFrom + visibleLabel.length
       if (labelFrom < labelTo) {
-        decorations.push(Decoration.mark({ class: 'cm-md-wikilink' }).range(labelFrom, labelTo))
+        decorations.push(Decoration.mark({
+          class: 'cm-md-wikilink',
+          attributes: { 'data-wiki-target': target.trim() }
+        }).range(labelFrom, labelTo))
       }
 
       const markSyntax = (syntaxFrom, syntaxTo) => {
@@ -430,9 +453,11 @@ export function toggleInlineMarkup(view, marker) {
       return true
     }
 
+    const gap = marker === '~~' ? ' ' : ''
+    const anchor = selection.from + marker.length
     view.dispatch({
-      changes: { from: selection.from, insert: marker + marker },
-      selection: { anchor: selection.from + marker.length },
+      changes: { from: selection.from, insert: marker + gap + marker },
+      selection: { anchor, head: anchor + gap.length },
       scrollIntoView: true
     })
     return true
@@ -605,6 +630,17 @@ function markdownEditorInteractions(onOpenWikiLink) {
   }
 
   return EditorView.domEventHandlers({
+    mousedown(event) {
+      if (event.button !== 0) return false
+      const link = event.target.closest?.('[data-wiki-target], [data-external-link]')
+      if (!link) return false
+      event.preventDefault()
+      event.stopPropagation()
+      if (link.dataset.wikiTarget) onOpenWikiLink(link.dataset.wikiTarget)
+      const url = link.dataset.externalLink
+      if (/^https?:\/\//i.test(url ?? '')) window.open(url, '_blank', 'noopener,noreferrer')
+      return true
+    },
     pointermove(event, view) {
       updateHoveredBlock(view, event.target)
       return false
@@ -613,22 +649,7 @@ function markdownEditorInteractions(onOpenWikiLink) {
       updateHoveredBlock(view, event.relatedTarget)
       return false
     },
-    click(event, view) {
-      if (!event.ctrlKey && !event.metaKey) return false
-      const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
-      if (position == null) return false
-      const line = view.state.doc.lineAt(position)
-      const sourcePosition = position - line.from
-      for (const match of line.text.matchAll(/\[\[([^\]\n]+?)\]\]/g)) {
-        const start = match.index
-        const end = start + match[0].length
-        if (sourcePosition < start + 2 || sourcePosition > end - 2) continue
-        const target = match[1].split('|', 1)[0].trim()
-        onOpenWikiLink(target)
-        return true
-      }
-      return false
-    }
+    click() { return false }
   })
 }
 
@@ -677,7 +698,19 @@ const editorTheme = EditorView.theme({
   '.cm-md-heading-4, .cm-md-heading-5, .cm-md-heading-6': { fontWeight: '650' },
   '.cm-md-link, .cm-md-wikilink': { color: '#c9b9eb', textDecoration: 'none' },
   '.cm-md-link:hover, .cm-md-wikilink:hover': { textDecoration: 'underline', textUnderlineOffset: '2px' },
-  '.cm-md-blockquote': { color: '#c5bdc0', fontStyle: 'italic' },
+  '.cm-md-link[data-external-link], .cm-md-wikilink[data-wiki-target]': { cursor: 'pointer' },
+  '.cm-md-link[data-external-link]::after': {
+    content: '""',
+    display: 'inline-block',
+    width: '0.72em',
+    height: '0.72em',
+    marginInlineStart: '0.18em',
+    verticalAlign: '0.04em',
+    backgroundColor: '#b5a0d4',
+    mask: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%271.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 2h5v5M14 2 7 9%27/%3E%3Cpath d=%27M12 9v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h4%27/%3E%3C/svg%3E") center / contain no-repeat',
+    WebkitMask: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27 fill=%27none%27 stroke=%27%23000%27 stroke-width=%271.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27M9 2h5v5M14 2 7 9%27/%3E%3Cpath d=%27M12 9v4a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h4%27/%3E%3C/svg%3E") center / contain no-repeat'
+  },
+  '.cm-line.cm-md-blockquote': { borderInlineStart: '2px solid #a477f5', paddingInlineStart: '0.65em' },
   '.cm-md-list-preview-marker': {
     display: 'inline-block',
     width: '0.55em',
@@ -686,19 +719,90 @@ const editorTheme = EditorView.theme({
   },
 }, { dark: true })
 
+const completionTheme = EditorView.baseTheme({
+  '.cm-tooltip.cm-tooltip-autocomplete': {
+    boxSizing: 'border-box',
+    width: 'min(30rem, calc(100vw - 40px))',
+    maxWidth: 'min(30rem, calc(100vw - 40px))',
+    padding: '4px',
+    border: '1px solid #454545',
+    borderRadius: '8px',
+    backgroundColor: '#252525',
+    color: '#dedede',
+    boxShadow: '0 6px 16px #0005'
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul[role="listbox"]': {
+    boxSizing: 'border-box',
+    width: '100%',
+    minWidth: '0',
+    maxWidth: 'none',
+    height: 'auto',
+    maxHeight: 'min(15rem, 45vh)',
+    overflowY: 'auto',
+    overscrollBehavior: 'contain',
+    fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
+    fontSize: '15px',
+    lineHeight: '1.45',
+    scrollbarWidth: 'thin',
+    scrollbarColor: '#555 #252525'
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete .cm-completionIcon:empty': {
+    display: 'none'
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul[role="listbox"] > li': {
+    padding: '4px 16px 4px 8px',
+    borderRadius: '5px',
+    lineHeight: '1.35'
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul[role="listbox"] > li[aria-selected]': {
+    backgroundColor: '#373737',
+    color: '#f0f0f0'
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete > ul[role="listbox"] > li:hover': {
+    backgroundColor: '#373737',
+    color: '#f0f0f0'
+  },
+  '.cm-tooltip.cm-tooltip-autocomplete .cm-completionMatchedText': {
+    textDecoration: 'none',
+    fontWeight: '600'
+  }
+})
+
 export function createMarkdownEditor({
   doc,
   placeholderText,
   ariaLabel,
   onChange,
   onOpenWikiLink,
+  getWikiTitles,
   getCodeCopyLabels = () => ({ copy: 'Copy code', copied: 'Code copied', failed: 'Could not copy code' })
 }) {
   return new EditorView({
     state: EditorState.create({
       doc,
       extensions: [
-        markdown({ extensions: [Strikethrough] }),
+        markdown({ extensions: [Strikethrough, Autolink] }),
+        autocompletion({ selectOnOpen: false, override: [context => {
+          const match = context.matchBefore(/\[\[[^[\]|\n]*/)
+          if (!match) return null
+          for (let node = syntaxTree(context.state).resolveInner(match.from, 1); node; node = node.parent) {
+            if (node.name === 'FencedCode' || node.name === 'InlineCode') return null
+          }
+          const line = context.state.doc.lineAt(context.pos)
+          const suffix = context.state.sliceDoc(context.pos, line.to)
+          const rest = /^[^[\]|]*\]\]/.exec(suffix)?.[0] ?? ''
+          return {
+            from: match.from + 2,
+            options: getWikiTitles().map(label => ({
+              label,
+              apply: (view, _completion, from, to) => {
+                const insert = label + ']]'
+                view.dispatch({ changes: { from, to: to + rest.length, insert }, selection: { anchor: from + insert.length } })
+              }
+            }))
+          }
+        }] }),
+        completionTheme,
         hoveredCodeBlock,
         createLivePreview(getCodeCopyLabels),
         history(),
