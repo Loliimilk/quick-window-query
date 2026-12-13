@@ -1,4 +1,4 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createGraphModel, createGraphSprings, fitGraphViewport, graphScale, layoutGraph, resolveGraphCollisions, stepGraphPhysics } from './graphModel.js'
 import GraphSettings from './GraphSettings.jsx'
 
@@ -35,7 +35,7 @@ function compactGraphLabel(label) {
   return characters.length > 36 ? `${characters.slice(0, 35).join('').trimEnd()}…` : label
 }
 
-export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocument, paneKey, t }) {
+export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocument, automaticTopics, t }) {
   const svgRef = useRef(null)
   const panRef = useRef(null)
   const nodeDragRef = useRef(null)
@@ -63,16 +63,26 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
   }
   const [hoveredNodeId, setHoveredNodeId] = useState(null)
   const [focusedNodeId, setFocusedNodeId] = useState(null)
+  const [selectedTopic, setSelectedTopic] = useState(null)
+  const fadedEdgeGradient = useId()
+  const changeTopic = id => {
+    setHoveredNodeId(null)
+    setFocusedNodeId(null)
+    setSelectedTopic(current => current === id ? null : id)
+  }
   const deferredNotes = useDeferredValue(notes)
-  const fullGraph = useMemo(() => createGraphModel(deferredNotes, canvasDocuments, canvases, t), [deferredNotes, canvasDocuments, canvases, t])
+  const fullGraph = useMemo(() => createGraphModel(deferredNotes, canvasDocuments, canvases, t, automaticTopics), [deferredNotes, canvasDocuments, canvases, t, automaticTopics])
   const graph = useMemo(() => {
     const connected = new Set(fullGraph.edges.flatMap(edge => [edge.from, edge.to]))
     const search = settings.search.trim().toLocaleLowerCase()
     const nodes = fullGraph.nodes.filter(node =>
       (settings.orphans || connected.has(node.id)) && (!search || node.label.toLocaleLowerCase().includes(search)))
-    const visible = new Set(nodes.map(node => node.id))
-    return { nodes, edges: fullGraph.edges.filter(edge => visible.has(edge.from) && visible.has(edge.to)) }
-  }, [fullGraph, settings.orphans, settings.search])
+    const topicEdges = fullGraph.edges.filter(edge => edge.from === selectedTopic || edge.to === selectedTopic)
+    const topicNodes = new Set(topicEdges.flatMap(edge => [edge.from, edge.to]))
+    const filtered = topicNodes.size ? nodes.filter(node => topicNodes.has(node.id)) : nodes
+    const visible = new Set(filtered.map(node => node.id))
+    return { nodes: filtered, edges: fullGraph.edges.filter(edge => visible.has(edge.from) && visible.has(edge.to)) }
+  }, [fullGraph, settings.orphans, settings.search, selectedTopic])
   const layoutKey = JSON.stringify([
     graph.nodes.map(node => node.id),
     graph.edges.map(edge => edge.id),
@@ -89,6 +99,17 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
   }), [nodeOffsets, positionedNodes])
   const positionsById = useMemo(() => new Map(visibleNodes.map(node => [node.id, node])), [visibleNodes])
   const documentsById = useMemo(() => new Map(graph.nodes.map(node => [node.id, node])), [graph.nodes])
+  const hiddenLinks = useMemo(() => {
+    const links = new Map()
+    if (!selectedTopic) return links
+    for (const edge of fullGraph.edges) {
+      const from = documentsById.get(edge.from)
+      const to = documentsById.get(edge.to)
+      const note = from?.kind === 'note' && !to ? from : to?.kind === 'note' && !from ? to : null
+      if (note) links.set(note.id, (links.get(note.id) ?? 0) + 1)
+    }
+    return links
+  }, [selectedTopic, fullGraph.edges, documentsById])
   const activeNodeId = hoveredNodeId && documentsById.has(hoveredNodeId)
     ? hoveredNodeId
     : focusedNodeId && documentsById.has(focusedNodeId) ? focusedNodeId : null
@@ -478,6 +499,7 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
     setPanning(false)
   }
   const transform = `translate(${size.width / 2 + viewport.x} ${size.height / 2 + viewport.y}) scale(${viewport.scale})`
+  const topicPosition = positionsById.get(selectedTopic)
 
   return (
     <div className="notes-graph-view" style={{ '--graph-edge-width': settings.linkThickness }}>
@@ -497,7 +519,31 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
         onPointerUp={endPointer}
         onPointerCancel={endPointer}
       >
+        <defs>
+          <linearGradient id={fadedEdgeGradient} gradientUnits="userSpaceOnUse" x1="0" x2="110">
+            <stop offset="0" stopColor="#bdbdbd" stopOpacity=".24" />
+            <stop offset=".25" stopColor="#bdbdbd" stopOpacity=".08" />
+            <stop offset="1" stopColor="#bdbdbd" stopOpacity="0" />
+          </linearGradient>
+        </defs>
         <g transform={transform}>
+          <g className="notes-graph-faded-links" aria-hidden="true" pointerEvents="none">
+            {topicPosition && [...hiddenLinks].map(([id, count]) => {
+              const point = positionsById.get(id)
+              if (!point) return null
+              const direction = Math.atan2(point.y - topicPosition.y, point.x - topicPosition.x) * 180 / Math.PI
+              const rays = Math.min(count, 3)
+              return (
+                <g key={id} transform={`translate(${point.x} ${point.y})`}>
+                  {Array.from({ length: rays }, (_, index) => (
+                    <line key={index} x1="0" y1="0" x2="110" y2="0"
+                      transform={`rotate(${direction + (index - (rays - 1) / 2) * 35})`}
+                      stroke={`url(#${fadedEdgeGradient})`} strokeWidth={settings.linkThickness} />
+                  ))}
+                </g>
+              )
+            })}
+          </g>
           <g className="notes-graph-edges" aria-hidden="true">
             {graph.edges.map(edge => {
               const from = positionsById.get(edge.from)
@@ -529,24 +575,28 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
                 onPointerEnter={() => setHoveredNodeId(node.id)}
                 onPointerLeave={() => setHoveredNodeId(current => current === node.id ? null : current)}
                 onLostPointerCapture={event => finishNodeDrag(event, { rollback: true })}
-                onFocus={() => setFocusedNodeId(node.id)}
+                onFocus={event => {
+                  if (event.currentTarget.matches(':focus-visible')) setFocusedNodeId(node.id)
+                }}
                 onBlur={() => setFocusedNodeId(current => current === node.id ? null : current)}
-                onClick={() => {
+                onClick={event => {
                   if (suppressNextOpenRef.current) {
                     suppressNextOpenRef.current = false
                     return
                   }
-                  onOpenDocument(node.id, paneKey)
+                  if (document.kind === 'topic') changeTopic(node.id)
+                  else onOpenDocument(node.id, event.ctrlKey)
                 }}
                 onKeyDown={event => {
                   if (event.key !== 'Enter' && event.key !== ' ') return
                   event.preventDefault()
-                  onOpenDocument(node.id, paneKey)
+                  if (document.kind === 'topic') changeTopic(node.id)
+                  else onOpenDocument(node.id, event.ctrlKey)
                 }}
               >
                 <title>{document.label}</title>
                 <circle className="notes-graph-hit" r="19" />
-                <circle className="notes-graph-dot" r={(6 + Math.min(2, Math.sqrt(node.degree))) * settings.nodeSize} />
+                <circle className="notes-graph-dot" style={{ '--topic-color': document.color }} r={(6 + Math.min(2, Math.sqrt(node.degree))) * settings.nodeSize} />
                 <text className="notes-graph-label-hit" x="0" y="24" textAnchor="middle" aria-hidden="true" pointerEvents="all">{label}</text>
                 <text x="0" y="24" textAnchor="middle">{label}</text>
               </g>
@@ -555,6 +605,7 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
         </g>
       </svg>
 
+      {selectedTopic && <button className="notes-graph-clear-topic notes-tool-button" type="button" onClick={() => changeTopic(null)}>{t('pages.notes.allGraphTopics')}</button>}
       <div className="notes-canvas-zoom notes-graph-controls" role="group" aria-label={t('pages.notes.graphView')}>
         <button type="button" aria-label={t('pages.notes.zoomOut')} title={t('pages.notes.zoomOut')} onClick={() => zoomBy(1 / 1.15)}>
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12" /></svg>

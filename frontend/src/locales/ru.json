@@ -23,10 +23,15 @@
       "deleteItem": "Удалить",
       "folderNotEmpty": "Сначала переместите или удалите содержимое папки.",
       "deleteNamed": "Удалить «{{name}}»?",
+      "deleteSelection": "Удалить выбранное ({{count}})",
+      "deleteSelected": "Удалить выбранные файлы?",
+      "deleteFailed": "Не удалось сохранить удаление. Материалы остались на месте.",
       "deleteWarning": {
         "note": "Заметка, её карточки и связи на холстах будут удалены без возможности восстановления.",
         "canvas": "Холст и его содержимое будут удалены без возможности восстановления.",
-        "folder": "Восстановить удалённую папку нельзя."
+        "folder": "Восстановить удалённую папку нельзя.",
+        "folderContents": "Точно удалить папку со всем содержимым?",
+        "files": "Будет удалено файлов: {{count}}. Восстановить их нельзя."
       },
       "newNotePlaceholder": "Напишите заметку",
       "addButton": "Добавить",
@@ -119,6 +124,16 @@
       },
       "canvasDocument": "Английский холст",
       "graphView": "Граф",
+      "languageNames": { "en": "Английский", "ja": "Японский" },
+      "phrasesFolder": "Фразы",
+      "personalNotesFolder": "Личные заметки",
+      "mainCanvas": "Основной холст",
+      "languageGraph": "{{language}} · Граф",
+      "languageCanvas": "{{language}} · Холст",
+      "languageCanvasModes": { "review": "Подборка", "board": "Мой холст" },
+      "reviewEmpty": "Здесь появятся фразы, которые вы сохраните для этого языка.",
+      "otherPhrases": "Другие фразы",
+      "allGraphTopics": "Все темы",
         "graphSettings": "Настройки графа",
         "graphReset": "Сбросить",
         "graphFilters": "Фильтры",
@@ -350,6 +365,7 @@
     "false_friend": "Ложный друг переводчика",
     "articles": "Артикли",
     "prepositions": "Предлоги",
+    "particles": "Частицы",
     "modality": "Модальность"
   }
 }

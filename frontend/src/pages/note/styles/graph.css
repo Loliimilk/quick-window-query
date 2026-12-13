@@ -119,3 +119,5 @@
 .notes-graph-setting output{ color:#aaa; font-variant-numeric:tabular-nums; }
 .notes-graph-setting input{ width:100%; margin:0; accent-color:#a99ad4; cursor:pointer; }
 @media(max-width:520px){ .notes-graph-settings{ right:7px; top:7px; } .notes-graph-settings-panel{ max-width:calc(100vw - 105px); } }
+.notes-graph-node[data-kind="topic"]:not([data-active="true"]) .notes-graph-dot{ fill: var(--topic-color); }
+.notes-graph-clear-topic{ position: absolute; top: 10px; left: 10px; z-index: 2; background: var(--notes-raised); }

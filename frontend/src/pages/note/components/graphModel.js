@@ -1,12 +1,15 @@
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
 import { findLinkedNote, getWikiTargets } from '../../../features/notes/wikiLinks.js'
+import { collectGrammarTopics } from '../../../features/notes/grammarTopics.js'
 
 export const graphScale = { min: 0.12, max: 2.5 }
 
-export function createGraphModel(notes, canvasDocuments, canvases, t) {
+export function createGraphModel(notes, canvasDocuments, canvases, t, automaticTopics = false) {
   const noteIds = new Set(notes.map(note => note.id))
+  const topics = automaticTopics ? collectGrammarTopics(notes) : []
   const nodes = [
     ...notes.map(note => ({ id: note.id, label: getNoteTitle(note, t), kind: 'note' })),
+    ...topics.map(topic => ({ id: topic.id, label: t(topic.label), kind: 'topic', color: topic.color })),
     ...canvasDocuments.map(canvas => ({
       id: canvas.id,
       label: canvas.name || t('pages.notes.canvasDocument'),
@@ -19,6 +22,10 @@ export function createGraphModel(notes, canvasDocuments, canvases, t) {
     if (!left || !right || left === right || !documentIds.has(left) || !documentIds.has(right)) return
     const [from, to] = [left, right].sort((a, b) => a.localeCompare(b))
     edgeMap.set(`${from}\u0000${to}`, { id: `${from}\u0000${to}`, from, to })
+  }
+
+  for (const topic of topics) {
+    for (const note of topic.examples) addEdge(topic.id, note.id)
   }
 
   for (const note of notes) {

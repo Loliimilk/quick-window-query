@@ -6,6 +6,7 @@ export const grammarCategories = {
   false_friend: { color: '#E29A96', label: 'grammarCategories.false_friend' },
   articles: { color: '#D9BE7E', label: 'grammarCategories.articles' },
   prepositions: { color: '#8FCFC5', label: 'grammarCategories.prepositions' },
+  particles: { color: '#8FCFC5', label: 'grammarCategories.particles' },
   modality: { color: '#D79FC4', label: 'grammarCategories.modality' }
 }
 

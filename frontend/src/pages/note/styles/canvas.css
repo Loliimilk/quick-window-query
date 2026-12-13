@@ -304,3 +304,16 @@
 .notes-canvas-zoom-value{ min-width: 38px !important; }
 
 .notes-canvas-fit svg{ width: 14px; height: 14px; }
+.notes-language-canvas{ display: flex; flex: 1; flex-direction: column; min-height: 0; height: 100%; }
+.notes-language-canvas > .notes-canvas-panel{ flex: 1; min-height: 0; }
+.notes-language-modes{ gap: 5px; }
+.notes-language-review{ flex: 1; min-height: 0; overflow: auto; padding: 18px clamp(12px, 4vw, 36px); background: var(--notes-paper); }
+.notes-language-review section{ max-width: 760px; margin: 0 auto 20px; }
+.notes-language-review h2{ margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+.notes-language-review p{ margin: 0; color: var(--notes-muted); }
+.notes-language-review ul{ margin: 0; padding: 0; list-style: none; }
+.notes-language-review li{ border-top: 1px solid var(--notes-border); }
+.notes-language-review button{ display: grid; width: 100%; gap: 3px; padding: 9px 5px; text-align: left; background: transparent; }
+.notes-language-review button:hover{ background: #ffffff0a; }
+.notes-language-review strong{ font-weight: 550; overflow-wrap: anywhere; }
+.notes-language-review span{ color: var(--notes-muted); overflow-wrap: anywhere; }
