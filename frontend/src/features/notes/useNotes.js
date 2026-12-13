@@ -8,15 +8,37 @@ import {
 import { readExplorer } from './explorerStore.js'
 
 export function useNotes() {
-  const [notes, setNotes] = useState(() => readNotes())
+  const [initialRead] = useState(() => readNotes())
+  const [notes, setNotes] = useState(initialRead.notes)
   const notesRef = useRef(notes)
+  const [readError, setReadError] = useState(initialRead.error)
   const [saveError, setSaveError] = useState(false)
 
-  const commitNotes = useCallback(getNextNotes => {
+  const commitNotes = useCallback((getNextNotes, keepOnFailure = true) => {
+    if (readError) return false
     const nextNotes = getNextNotes(notesRef.current)
+    const saved = writeNotes(nextNotes)
+    if (!saved && !keepOnFailure) {
+      setSaveError(true)
+      return false
+    }
     notesRef.current = nextNotes
     setNotes(nextNotes)
-    setSaveError(!writeNotes(nextNotes))
+    setSaveError(!saved)
+    return saved
+  }, [readError])
+
+  const retrySave = useCallback(() => {
+    if (readError) return
+    setSaveError(!writeNotes(notesRef.current))
+  }, [readError])
+
+  const retryRead = useCallback(() => {
+    const result = readNotes()
+    if (result.error) return
+    notesRef.current = result.notes
+    setNotes(result.notes)
+    setReadError(false)
   }, [])
 
   const handleAddPhraseToNotes = useCallback(sentence => {
@@ -31,6 +53,7 @@ export function useNotes() {
           ? {
             ...note,
             phrase: phraseNote.phrase,
+            parts: phraseNote.parts,
             translation: phraseNote.translation,
             explanations: phraseNote.explanations,
             updatedAt: phraseNote.updatedAt
@@ -59,7 +82,7 @@ export function useNotes() {
   }, [commitNotes])
 
   const handleDeleteNote = useCallback(id => {
-    commitNotes(currentNotes => currentNotes.filter(note => note.id !== id))
+    return commitNotes(currentNotes => currentNotes.filter(note => note.id !== id), false)
   }, [commitNotes])
 
   const handleReorderNote = useCallback((draggedId, targetId, placement = 'before') => {
@@ -85,7 +108,10 @@ export function useNotes() {
 
   return {
     notes,
+    readError,
     saveError,
+    retrySave,
+    retryRead,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,

@@ -73,18 +73,19 @@ function normalizeNote(note) {
 
 export function readNotes() {
   if (typeof window === 'undefined') {
-    return []
+    return { notes: [], error: false }
   }
 
   try {
     const rawNotes = window.localStorage.getItem(STORAGE_KEY)
-    const parsedNotes = rawNotes ? JSON.parse(rawNotes) : []
+    const parsedNotes = rawNotes === null ? [] : JSON.parse(rawNotes)
 
-    return Array.isArray(parsedNotes)
-      ? parsedNotes.map(normalizeNote).filter(Boolean)
-      : []
+    if (!Array.isArray(parsedNotes)) return { notes: [], error: true }
+    const notes = parsedNotes.map(normalizeNote)
+    if (notes.some(note => note === null)) return { notes: [], error: true }
+    return { notes, error: false }
   } catch {
-    return []
+    return { notes: [], error: true }
   }
 }
 
@@ -103,10 +104,11 @@ export function writeNotes(notes) {
 
 export function createPhraseNote(sentence, folderId = null) {
   const now = getNow()
+  const source = sentence.source === 'llm' ? 'llm' : 'default'
 
   return {
-    id: `note-default-${sentence.id}`,
-    source: 'default',
+    id: `note-${source}-${sentence.id}`,
+    source,
     sourceId: String(sentence.id),
     folderId,
     phrase: getSentenceText(sentence),

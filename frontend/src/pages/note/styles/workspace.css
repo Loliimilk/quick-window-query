@@ -27,7 +27,7 @@
   line-height: 1.45;
   text-align: center;
   transform: translateX(-50%);
-  pointer-events: none;
+  pointer-events: auto;
 }
 
 .notes-mobile-list-button{ display: none; }

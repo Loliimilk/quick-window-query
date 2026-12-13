@@ -67,6 +67,10 @@
         "noteTitlePlaceholder": "Note title"
       },
       "saveError": "Could not save notes. Keep this page open and check browser storage.",
+      "notSaved": "Not saved",
+      "retrySave": "Retry saving",
+      "readError": "Could not read notes. Original data was not changed.",
+      "retryRead": "Retry reading",
       "deleteButton": "Delete",
       "dragHandle": "Drag to reorder",
       "search": "Find a note or phrase",

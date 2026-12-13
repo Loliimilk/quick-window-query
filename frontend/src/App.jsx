@@ -9,9 +9,11 @@ import Dictionary from './pages/dictionary/dictionary.jsx'
 import NotePage from './pages/note/NotePage.jsx'
 import Settings from './pages/settings/settings.jsx'
 import { useNotes } from './features/notes/useNotes.js'
+import { useTranslation } from 'react-i18next'
 import { readSettings, syncCaptureInterval } from './features/settings/settingsStore.js'
 
 function App() {
+  const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState('logo')
   const [openedNoteId, setOpenedNoteId] = useState(null)
 
@@ -21,7 +23,10 @@ function App() {
 
   const {
     notes,
+    readError,
     saveError,
+    retrySave,
+    retryRead,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,
@@ -43,10 +48,11 @@ function App() {
     switch (activeTab) {
       case 'logo':      return <CapturePage onAddPhraseToNotes={addPhraseToNotes} />
       case 'directory': return <Dictionary />
-      case 'note':      return (
+      case 'note':      return readError ? null : (
         <NotePage
           notes={notes}
           saveError={saveError}
+          onRetrySave={retrySave}
           initialNoteId={openedNoteId}
           onCreateNote={handleCreateNote}
           onUpdateNote={handleUpdateNote}
@@ -63,6 +69,7 @@ function App() {
     <div className='app'>
       <Sidebar activeTab={activeTab} onChange={changeActiveTab} />
       <main className='content'>
+        {readError && <div role="alert" style={{ padding: 16, background: '#382a28', color: '#f2d3cf' }}><span>{t('pages.notes.readError')}</span> <button type="button" onClick={retryRead}>{t('pages.notes.retryRead')}</button></div>}
         {renderPage()}
       </main>
     </div>
