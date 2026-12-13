@@ -27,6 +27,7 @@ function App() {
     saveError,
     retrySave,
     retryRead,
+    acceptImportedNotes,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,
@@ -53,6 +54,7 @@ function App() {
           notes={notes}
           saveError={saveError}
           onRetrySave={retrySave}
+          onImportNotes={acceptImportedNotes}
           initialNoteId={openedNoteId}
           onCreateNote={handleCreateNote}
           onUpdateNote={handleUpdateNote}

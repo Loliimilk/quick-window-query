@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCanvas } from '../../features/notes/useCanvas.js'
 import { emptyCanvas, removeNoteFromCanvas } from '../../features/notes/canvasStore.js'
 import { createCanvasDocument, createFolder, readExplorer, writeExplorer } from '../../features/notes/explorerStore.js'
-import { matchesNote } from '../../features/notes/noteSelectors.js'
+import { getNoteTitle, matchesNote } from '../../features/notes/noteSelectors.js'
+import { exportNotes, planNotesImport, readNotesDrop, saveNotesImport } from '../../features/notes/notesArchive.js'
 import {
   CANVAS_DOCUMENT_ID,
   GRAPH_DOCUMENT_ID,
@@ -15,6 +16,8 @@ import {
   removeDocumentFromWorkspace
 } from '../../features/notes/workspaceStore.js'
 import { NotesExplorer } from './components/NotesExplorer.jsx'
+import { NotesImportDialog } from './components/NotesImportDialog.jsx'
+import { NotesDeleteDialog } from './components/NotesDeleteDialog.jsx'
 import { SplitDivider, WorkspacePane } from './components/WorkspacePane.jsx'
 import './styles/note.css'
 import './styles/explorer.css'
@@ -28,6 +31,7 @@ function NotePage({
   notes = [],
   saveError = false,
   onRetrySave,
+  onImportNotes,
   initialNoteId = null,
   onCreateNote,
   onUpdateNote,
@@ -35,7 +39,7 @@ function NotePage({
   onReorderNote
 }) {
   const { t } = useTranslation()
-  const [canvases, setCanvases] = useCanvas()
+  const [canvases, setCanvases, acceptImportedCanvases] = useCanvas()
   const [explorer, setExplorer] = useState(() => readExplorer())
   const canvasIds = useMemo(() => explorer.canvases.map(item => item.id), [explorer.canvases])
   const [workspaceState, setWorkspaceState] = useState(() => readWorkspace(notes, initialNoteId, canvasIds))
@@ -43,6 +47,61 @@ function NotePage({
   const [splitRatio, setSplitRatio] = useState(0.5)
   const [query, setQuery] = useState('')
   const [mobileExplorerOpen, setMobileExplorerOpen] = useState(false)
+  const [importInput, setImportInput] = useState(null)
+  const [archiveError, setArchiveError] = useState(null)
+  const [deleteRequest, setDeleteRequest] = useState(null)
+  const readingImport = useRef(false)
+  const importPreview = useMemo(() => {
+    if (!importInput) return null
+    try {
+      return planNotesImport(importInput, notes, explorer, canvases)
+    } catch {
+      return null
+    }
+  }, [importInput, notes, explorer, canvases])
+
+  const prepareImport = async data => {
+    if (readingImport.current || importInput) return
+    readingImport.current = true
+    setArchiveError(null)
+    try {
+      setImportInput(await readNotesDrop(data))
+    } catch {
+      setArchiveError('invalid')
+    } finally {
+      readingImport.current = false
+    }
+  }
+
+  const confirmImport = () => {
+    if (!importPreview) return
+    const { next } = importPreview
+    try {
+      saveNotesImport(next)
+    } catch {
+      setArchiveError('saveFailed')
+      return
+    }
+    onImportNotes(next.notes)
+    setExplorer(next.explorer)
+    acceptImportedCanvases(next.canvases)
+    setImportInput(null)
+    setArchiveError(null)
+  }
+
+  const downloadNotes = () => {
+    try {
+      const archive = exportNotes(notes, explorer, canvases)
+      const url = URL.createObjectURL(new Blob([archive], { type: 'application/zip' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'QwQ Notes.zip'
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch {
+      setArchiveError('exportFailed')
+    }
+  }
 
   useEffect(() => {
     writeWorkspace(workspace, notes, canvasIds)
@@ -98,8 +157,6 @@ function NotePage({
   }
 
   const deleteNote = id => {
-    const note = notes.find(item => item.id === id)
-    if (!note || !window.confirm(t('pages.notes.deleteConfirm'))) return
     if (onDeleteNote?.(id) !== true) return
     setCanvases(current => Object.fromEntries(Object.entries(current)
       .map(([canvasId, value]) => [canvasId, removeNoteFromCanvas(value, id)])))
@@ -108,6 +165,7 @@ function NotePage({
 
   useEffect(() => {
     const handleKeyDown = event => {
+      if (event.target.closest?.('dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault()
         const id = onCreateNote?.('', '', explorer.activeFolderId)
@@ -136,16 +194,13 @@ function NotePage({
     setCanvases(current => ({ ...current, [document.id]: emptyCanvas() }))
     openDocument(document.id)
   }
+  const folderHasItems = id => explorer.folders.some(item => item.parentId === id)
+    || explorer.canvases.some(item => item.folderId === id)
+    || notes.some(item => item.folderId === id)
+
   const deleteFolder = id => {
     const folder = explorer.folders.find(item => item.id === id)
-    if (!folder) return
-    if (explorer.folders.some(item => item.parentId === id)
-      || explorer.canvases.some(item => item.folderId === id)
-      || notes.some(item => item.folderId === id)) {
-      window.alert(t('pages.notes.folderNotEmpty'))
-      return
-    }
-    if (!window.confirm(t('pages.notes.deleteFolderConfirm', { name: folder.name }))) return
+    if (!folder || folderHasItems(id)) return
     setExplorer(current => ({
       ...current,
       folders: current.folders.filter(item => item.id !== id),
@@ -153,17 +208,37 @@ function NotePage({
     }))
   }
   const deleteCanvas = id => {
-    if (id === CANVAS_DOCUMENT_ID) return
-    const document = explorer.canvases.find(item => item.id === id)
-    if (!document || !window.confirm(t('pages.notes.deleteCanvasConfirm', { name: document.name }))) return
+    if (id === CANVAS_DOCUMENT_ID || !explorer.canvases.some(item => item.id === id)) return
     setExplorer(current => ({ ...current, canvases: current.canvases.filter(item => item.id !== id) }))
     setCanvases(current => Object.fromEntries(Object.entries(current).filter(([canvasId]) => canvasId !== id)))
     setWorkspaceState(current => removeDocumentFromWorkspace(current, id))
   }
+  const requestNoteDelete = id => {
+    const note = notes.find(item => item.id === id)
+    if (note) setDeleteRequest({ kind: 'note', id, name: getNoteTitle(note, t) })
+  }
+  const requestFolderDelete = id => {
+    const folder = explorer.folders.find(item => item.id === id)
+    if (folder) setDeleteRequest({ kind: 'folder', id, name: folder.name })
+  }
+  const requestCanvasDelete = id => {
+    const canvas = explorer.canvases.find(item => item.id === id)
+    if (canvas && id !== CANVAS_DOCUMENT_ID) setDeleteRequest({ kind: 'canvas', id, name: canvas.name })
+  }
+  const confirmDelete = () => {
+    const { kind, id } = deleteRequest
+    if (kind === 'folder') deleteFolder(id)
+    if (kind === 'canvas') deleteCanvas(id)
+    if (kind === 'note') deleteNote(id)
+    setDeleteRequest(null)
+  }
+  const blockedDelete = deleteRequest?.kind === 'folder' && folderHasItems(deleteRequest.id)
   const createNoteHere = (text = '', title = '') => onCreateNote?.(text, title, explorer.activeFolderId)
   return (
     <div className={`pages notes-page ${mobileExplorerOpen ? 'is-explorer-open' : ''} ${workspace.secondary ? 'has-split' : ''}`}>
       <NotesExplorer
+        onImport={prepareImport}
+        onExport={downloadNotes}
         notes={filteredNotes}
         folders={explorer.folders}
         canvases={explorer.canvases}
@@ -182,13 +257,32 @@ function NotePage({
         onRenameCanvas={(id, name) => setExplorer(current => ({ ...current, canvases: current.canvases.map(canvas => canvas.id === id ? { ...canvas, name } : canvas) }))}
         onMoveNote={(id, folderId) => onUpdateNote?.(id, { folderId })}
         onMoveCanvas={(id, folderId) => setExplorer(current => ({ ...current, canvases: current.canvases.map(canvas => canvas.id === id ? { ...canvas, folderId } : canvas) }))}
-        onDeleteFolder={deleteFolder}
-        onDeleteCanvas={deleteCanvas}
+        onDeleteFolder={requestFolderDelete}
+        onDeleteCanvas={requestCanvasDelete}
+        onDeleteNote={requestNoteDelete}
         onReorder={onReorderNote}
         onCloseMobile={() => setMobileExplorerOpen(false)}
         t={t}
       />
 
+      {(importInput || archiveError) && (
+        <NotesImportDialog
+          plan={importPreview}
+          error={archiveError ?? (importInput && !importPreview ? 'invalid' : null)}
+          onCancel={() => { setImportInput(null); setArchiveError(null) }}
+          onConfirm={confirmImport}
+          t={t}
+        />
+      )}
+      {deleteRequest && (
+        <NotesDeleteDialog
+          title={blockedDelete ? deleteRequest.name : t('pages.notes.deleteNamed', { name: deleteRequest.name })}
+          message={t(blockedDelete ? 'pages.notes.folderNotEmpty' : 'pages.notes.deleteWarning.' + deleteRequest.kind)}
+          onClose={() => setDeleteRequest(null)}
+          onConfirm={blockedDelete ? null : confirmDelete}
+          t={t}
+        />
+      )}
       <main className="notes-workspace">
         {saveError && <div className="notes-save-error" role="alert"><span>{t('pages.notes.notSaved')}</span><button type="button" onClick={onRetrySave}>{t('pages.notes.retrySave')}</button></div>}
         <button
@@ -220,7 +314,7 @@ function NotePage({
             onOpenBeside={openBeside}
             onCloseDocument={closeDocument}
             onClosePane={closeSecondaryPane}
-            onDeleteNote={deleteNote}
+            onDeleteNote={requestNoteDelete}
             onUpdateNote={onUpdateNote}
             onCreateNote={createNoteHere}
             t={t}
@@ -241,7 +335,7 @@ function NotePage({
                 onOpenBeside={openBeside}
                 onCloseDocument={closeDocument}
                 onClosePane={closeSecondaryPane}
-                onDeleteNote={deleteNote}
+                onDeleteNote={requestNoteDelete}
                 onUpdateNote={onUpdateNote}
                 onCreateNote={createNoteHere}
                 t={t}
