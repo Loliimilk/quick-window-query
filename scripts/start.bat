@@ -81,8 +81,22 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-start "" "http://127.0.0.1:%QWQ_WEB_PORT%"
-echo QwQ is running in your browser.
+if /I "%QWQ_WINDOW_MODE%"=="desktop" (
+    if not exist "%LOCALAPPDATA%\QwQ\BrowserProfile" mkdir "%LOCALAPPDATA%\QwQ\BrowserProfile"
+    if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
+        start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" --user-data-dir="%LOCALAPPDATA%\QwQ\BrowserProfile" --app="http://127.0.0.1:%QWQ_WEB_PORT%/"
+    ) else if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" (
+        start "" "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" --user-data-dir="%LOCALAPPDATA%\QwQ\BrowserProfile" --app="http://127.0.0.1:%QWQ_WEB_PORT%/"
+    ) else (
+        echo Microsoft Edge was not found. The desktop window cannot start.
+        popd
+        exit /b 1
+    )
+    echo QwQ is running with its own profile in %%LOCALAPPDATA%%\QwQ.
+) else (
+    start "" "http://127.0.0.1:%QWQ_WEB_PORT%"
+    echo QwQ is running in your browser.
+)
 echo Close each component window to stop it.
 pause
 popd
