@@ -1,6 +1,6 @@
 import { CANVAS_DOCUMENT_ID } from './workspaceStore.js'
 
-const STORAGE_KEY = 'qwq.notes.explorer.v1'
+export const EXPLORER_STORAGE_KEY = 'qwq.notes.explorer.v1'
 
 function createId(prefix) {
   return `${prefix}-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`}`
@@ -34,7 +34,7 @@ export function normalizeExplorer(value) {
 
 export function readExplorer() {
   try {
-    return normalizeExplorer(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? 'null'))
+    return normalizeExplorer(JSON.parse(window.localStorage.getItem(EXPLORER_STORAGE_KEY) ?? 'null'))
   } catch {
     return normalizeExplorer(null)
   }
@@ -42,7 +42,7 @@ export function readExplorer() {
 
 export function writeExplorer(explorer) {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeExplorer(explorer)))
+    window.localStorage.setItem(EXPLORER_STORAGE_KEY, JSON.stringify(normalizeExplorer(explorer)))
     return true
   } catch {
     return false

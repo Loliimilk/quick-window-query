@@ -33,6 +33,12 @@ export function useNotes() {
     setSaveError(!writeNotes(notesRef.current))
   }, [readError])
 
+  const acceptImportedNotes = nextNotes => {
+    notesRef.current = nextNotes
+    setNotes(nextNotes)
+    setSaveError(false)
+  }
+
   const retryRead = useCallback(() => {
     const result = readNotes()
     if (result.error) return
@@ -112,6 +118,7 @@ export function useNotes() {
     saveError,
     retrySave,
     retryRead,
+    acceptImportedNotes,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,

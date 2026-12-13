@@ -1,5 +1,5 @@
 const STORAGE_KEY = 'qwq.notes.canvas.v1'
-const COLLECTION_KEY = 'qwq.notes.canvases.v1'
+export const CANVASES_STORAGE_KEY = 'qwq.notes.canvases.v1'
 const LEGACY_CANVAS_ID = 'canvas:english'
 const MIN_SCALE = 0.35
 const MAX_SCALE = 2.5
@@ -31,7 +31,7 @@ function normalizeNode(node) {
   }
 }
 
-function normalizeCanvas(value) {
+export function normalizeCanvas(value) {
   const source = value && typeof value === 'object' ? value : {}
   const nodes = Array.isArray(source.nodes)
     ? source.nodes.map(normalizeNode).filter(Boolean)
@@ -87,7 +87,7 @@ export function writeCanvas(canvas) {
 
 export function readCanvases() {
   try {
-    const stored = JSON.parse(window.localStorage.getItem(COLLECTION_KEY) ?? 'null')
+    const stored = JSON.parse(window.localStorage.getItem(CANVASES_STORAGE_KEY) ?? 'null')
     if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
       return {
         [LEGACY_CANVAS_ID]: normalizeCanvas(stored[LEGACY_CANVAS_ID] ?? readCanvas()),
@@ -101,7 +101,7 @@ export function readCanvases() {
 export function writeCanvases(canvases) {
   try {
     const normalized = Object.fromEntries(Object.entries(canvases).map(([id, value]) => [id, normalizeCanvas(value)]))
-    window.localStorage.setItem(COLLECTION_KEY, JSON.stringify(normalized))
+    window.localStorage.setItem(CANVASES_STORAGE_KEY, JSON.stringify(normalized))
     if (normalized[LEGACY_CANVAS_ID]) writeCanvas(normalized[LEGACY_CANVAS_ID])
     return true
   } catch {

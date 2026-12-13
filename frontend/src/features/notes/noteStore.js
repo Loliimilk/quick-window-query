@@ -1,4 +1,4 @@
-const STORAGE_KEY = 'qwq.notes.v1'
+export const NOTES_STORAGE_KEY = 'qwq.notes.v1'
 
 function getNow() {
   return new Date().toISOString()
@@ -43,7 +43,7 @@ function normalizePart(part) {
   }
 }
 
-function normalizeNote(note) {
+export function normalizeNote(note) {
   if (!note || typeof note !== 'object' || !note.id) {
     return null
   }
@@ -77,7 +77,7 @@ export function readNotes() {
   }
 
   try {
-    const rawNotes = window.localStorage.getItem(STORAGE_KEY)
+    const rawNotes = window.localStorage.getItem(NOTES_STORAGE_KEY)
     const parsedNotes = rawNotes === null ? [] : JSON.parse(rawNotes)
 
     if (!Array.isArray(parsedNotes)) return { notes: [], error: true }
@@ -95,7 +95,7 @@ export function writeNotes(notes) {
   }
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(notes))
+    window.localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes))
     return true
   } catch {
     return false
