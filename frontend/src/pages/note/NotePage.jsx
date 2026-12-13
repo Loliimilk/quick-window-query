@@ -27,6 +27,7 @@ import './styles/responsive.css'
 function NotePage({
   notes = [],
   saveError = false,
+  onRetrySave,
   initialNoteId = null,
   onCreateNote,
   onUpdateNote,
@@ -96,17 +97,13 @@ function NotePage({
     if (id) openDocument(id)
   }
 
-  const createNoteBeside = id => {
-    if (id) openBeside(id)
-  }
-
   const deleteNote = id => {
     const note = notes.find(item => item.id === id)
     if (!note || !window.confirm(t('pages.notes.deleteConfirm'))) return
+    if (onDeleteNote?.(id) !== true) return
     setCanvases(current => Object.fromEntries(Object.entries(current)
       .map(([canvasId, value]) => [canvasId, removeNoteFromCanvas(value, id)])))
     setWorkspaceState(current => removeDocumentFromWorkspace(current, id))
-    onDeleteNote?.(id)
   }
 
   useEffect(() => {
@@ -175,7 +172,7 @@ function NotePage({
         query={query}
         setQuery={setQuery}
         onOpen={openDocument}
-        onOpenBeside={createNoteBeside}
+        onOpenBeside={openBeside}
         onOpenGraph={() => openDocument(GRAPH_DOCUMENT_ID)}
         onCreate={createNote}
         onCreateFolder={createFolderHere}
@@ -192,7 +189,7 @@ function NotePage({
       />
 
       <main className="notes-workspace">
-        {saveError && <div className="notes-save-error" role="alert">{t('pages.notes.saveError')}</div>}
+        {saveError && <div className="notes-save-error" role="alert"><span>{t('pages.notes.notSaved')}</span><button type="button" onClick={onRetrySave}>{t('pages.notes.retrySave')}</button></div>}
         <button
           type="button"
           className="notes-mobile-list-button"

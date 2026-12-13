@@ -101,6 +101,9 @@
 
 .notes-canvas-viewport.is-connecting,
 .notes-canvas-viewport.is-connecting .notes-canvas-node{ cursor: crosshair; }
+.notes-canvas-node.is-connection-target,
+.notes-canvas-node.is-connection-target *{ cursor: crosshair; }
+.notes-canvas-node.is-connection-target .notes-canvas-node-remove{ cursor: pointer; }
 
 .notes-canvas-world{
   position: absolute;

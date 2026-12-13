@@ -445,6 +445,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
               note={node.type === 'note' ? noteById.get(node.noteId) : null}
               selected={selectedNodeId === node.id}
               connecting={connectFrom === node.id}
+              connectionMode={connecting}
               t={t}
               onSelect={selectNode}
               onMoveStart={startNodeMove}

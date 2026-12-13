@@ -6,6 +6,7 @@ export default function CanvasNode({
   note,
   selected,
   connecting,
+  connectionMode,
   t,
   onSelect,
   onMoveStart,
@@ -19,13 +20,25 @@ export default function CanvasNode({
 
   return (
     <article
-      className={`notes-canvas-node ${selected ? 'is-selected' : ''} ${connecting ? 'is-connect-source' : ''} ${phrase ? 'has-phrase' : ''}`}
+      className={`notes-canvas-node ${selected ? 'is-selected' : ''} ${connecting ? 'is-connect-source' : ''} ${connectionMode ? 'is-connection-target' : ''} ${phrase ? 'has-phrase' : ''}`}
       data-canvas-node={node.id}
       style={{ left: node.x, top: node.y, width: NODE_WIDTH, height: NODE_HEIGHT }}
       tabIndex={0}
       aria-label={title}
+      onClickCapture={event => {
+        if (!connectionMode || event.target.closest('.notes-canvas-node-remove')) return
+        event.preventDefault()
+        event.stopPropagation()
+        onSelect(node.id)
+      }}
       onClick={() => onSelect(node.id)}
-      onDoubleClick={() => { if (node.type === 'note') onOpenNote(node.noteId) }}
+      onDoubleClick={event => {
+        if (connectionMode) {
+          event.preventDefault()
+          return
+        }
+        if (node.type === 'note') onOpenNote(node.noteId)
+      }}
       onKeyDown={event => {
         if (event.target !== event.currentTarget) return
         if (event.key === 'Enter' || event.key === ' ') {

@@ -6,28 +6,28 @@ import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
 import { createMarkdownEditor, toggleInlineMarkup } from '../editor/markdownLivePreview.js'
 import MarkdownActionMenu from './MarkdownActionMenu.jsx'
 
-function NoteSentenceText({ note, hoveredExplanationId, onHoverExplanation }) {
+function NoteSentenceText({ note, activeExplanationId, onHoverExplanation }) {
   const partData = {}
 
   for (const explanation of note.explanations ?? []) {
     const meta = getGrammarCategory(explanation.category)
     for (const ref of explanation.refs ?? []) {
-      if (!partData[ref]) {
-        partData[ref] = { id: explanation.id, color: meta.color, category: explanation.category }
-      }
+      if (!partData[ref]) partData[ref] = []
+      partData[ref].push({ id: explanation.id, color: meta.color, category: explanation.category })
     }
   }
 
   if (!note.parts?.length) return note.phrase
 
   return note.parts.map((part, index) => {
-    const highlight = partData[index]
+    const highlights = partData[index]
+    const highlight = highlights?.find(item => item.id === activeExplanationId) ?? highlights?.[0]
     if (!highlight) return <span key={index}>{part.text}</span>
 
     return (
       <span
         key={index}
-        className={`notes-phrase-part ${hoveredExplanationId === highlight.id ? 'is-highlighted' : ''}`}
+        className={`notes-phrase-part ${activeExplanationId === highlight.id ? 'is-highlighted' : ''}`}
         data-category={highlight.category}
         onMouseEnter={() => onHoverExplanation(highlight.id)}
         onMouseLeave={() => onHoverExplanation(null)}
@@ -42,6 +42,7 @@ function NoteSentenceText({ note, hoveredExplanationId, onHoverExplanation }) {
 
 export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t }) {
   const [hoveredExplanationId, setHoveredExplanationId] = useState(null)
+  const activeExplanationId = hoveredExplanationId
   const [markdownMenu, setMarkdownMenu] = useState(null)
   const markdownMenuRef = useRef(null)
   const editorHostRef = useRef(null)
@@ -197,7 +198,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
   const openMarkdownMenu = event => {
     const inDocument = event.target.closest?.('.notes-editor-document')
     const view = editorViewRef.current
-    const excluded = event.target.closest?.('.notes-document-header, .notes-source-material, .notes-backlinks, input, button, a, summary, select')
+    const excluded = event.target.closest?.('.notes-document-header, .notes-source-material, .notes-editor-insights, .notes-backlinks, input, button, a, summary, select')
     if (!inDocument || excluded || !view) return
     event.preventDefault()
     event.stopPropagation()
@@ -238,10 +239,10 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
   return (
     <article className="notes-editor-scroll">
       <div
-        className="notes-editor-document"
+        className={`notes-editor-document ${note.phrase ? 'has-phrase' : ''} ${(note.explanations?.length ?? 0) > 0 ? 'has-insights' : ''}`}
         onContextMenu={openMarkdownMenu}
         onClick={event => {
-          if (event.target.closest?.('input, button, a, summary, select, .cm-editor')) return
+          if (event.target.closest?.('input, button, a, summary, select, .cm-editor, .notes-editor-insights')) return
           if (window.getSelection()?.toString()) return
           const view = editorViewRef.current
           if (!view) return
@@ -256,7 +257,7 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
               <h1 className="notes-phrase-title">
                 <NoteSentenceText
                   note={note}
-                  hoveredExplanationId={hoveredExplanationId}
+                  activeExplanationId={activeExplanationId}
                   onHoverExplanation={setHoveredExplanationId}
                 />
               </h1>
@@ -274,29 +275,26 @@ export default function NoteEditor({ note, notes, onUpdateNote, onOpenNote, t })
         {note.phrase && (
           <section className="notes-source-material" aria-label={t('pages.notes.savedPhrase')}>
             {note.translation && <p className="notes-source-translation">{note.translation}</p>}
-            {(note.explanations?.length ?? 0) > 0 && (
-              <details className="notes-grammar-details">
-                <summary>{t('pages.notes.grammarCount', { count: note.explanations.length })}</summary>
-                <div className="notes-grammar-list">
-                  {note.explanations.map(explanation => {
-                    const meta = getGrammarCategory(explanation.category)
-                    return (
-                      <div
-                        key={explanation.id}
-                        className={'notes-grammar-item ' + (hoveredExplanationId === explanation.id ? 'is-highlighted' : '')}
-                        style={{ '--grammar-color': meta.color }}
-                        onMouseEnter={() => setHoveredExplanationId(explanation.id)}
-                        onMouseLeave={() => setHoveredExplanationId(null)}
-                      >
-                        <span>{t(meta.label)}</span>
-                        <p>{explanation.description}</p>
-                      </div>
-                    )
-                  })}
-                </div>
-              </details>
-            )}
           </section>
+        )}
+        {(note.explanations?.length ?? 0) > 0 && (
+          <aside className="notes-editor-insights" aria-label={t('pages.notes.grammarCount', { count: note.explanations.length })}>
+            {note.explanations.map(explanation => {
+              const meta = getGrammarCategory(explanation.category)
+              return (
+                <div
+                  key={explanation.id}
+                  className={`notes-editor-insight ${activeExplanationId === explanation.id ? 'is-highlighted' : ''}`}
+                  style={{ '--grammar-color': meta.color }}
+                  onMouseEnter={() => setHoveredExplanationId(explanation.id)}
+                  onMouseLeave={() => setHoveredExplanationId(null)}
+                >
+                  <span className="notes-editor-insight-label">{t(meta.label)}</span>
+                  <span className="notes-editor-insight-text">{explanation.description}</span>
+                </div>
+              )
+            })}
+          </aside>
         )}
         <div className="notes-body-region">
           <div ref={editorHostRef} className="notes-markdown-editor" />
