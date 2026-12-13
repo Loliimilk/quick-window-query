@@ -235,6 +235,9 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
     if (!element) return undefined
 
     const handleWheel = event => {
+      // Scrolling inside a card is for its content; Ctrl+wheel still zooms the canvas.
+      if (!event.ctrlKey && event.target.closest?.('.notes-canvas-node-body')) return
+
       // Trackpad pinch arrives as a Ctrl+wheel event. Keep the browser from
       // zooming the whole page and apply a smooth zoom to this canvas instead.
       event.preventDefault()
