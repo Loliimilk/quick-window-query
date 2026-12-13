@@ -35,10 +35,13 @@ function ContextMenuIcon({ name }) {
   )
 }
 
-export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onEdit, onInlineFormat, onClose, t }) {
+export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onEdit, onInlineFormat, onExternalLink, onClose, t }) {
   const [openSubmenu, setOpenSubmenu] = useState(null)
+  const [expandedRow, setExpandedRow] = useState(null)
+  const [expandedRowLayout, setExpandedRowLayout] = useState(null)
   const focusFirstOnOpen = useRef(false)
   const focusParentOnClose = useRef(null)
+  const expandedRowTimer = useRef(null)
   const validSelection = Number.isInteger(selection?.start)
     && Number.isInteger(selection?.end)
     && selection.start >= 0
@@ -64,6 +67,63 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
   }
 
   const inlineFormat = marker => () => onInlineFormat(marker, start, end)
+
+  const showExpandedRow = (event, icon, hasChevron = false) => {
+    const row = event.currentTarget
+    const label = row.children[1]
+    window.clearTimeout(expandedRowTimer.current)
+    if (!label || label.scrollWidth <= label.clientWidth + 1) {
+      setExpandedRow(null)
+      return
+    }
+    const rowStyle = window.getComputedStyle(row)
+    setExpandedRow({
+      row,
+      label: label.textContent,
+      icon,
+      hasChevron,
+      font: rowStyle.font,
+      lineHeight: rowStyle.lineHeight,
+      letterSpacing: rowStyle.letterSpacing
+    })
+  }
+  const keepExpandedRow = () => window.clearTimeout(expandedRowTimer.current)
+  const hideExpandedRow = () => {
+    window.clearTimeout(expandedRowTimer.current)
+    expandedRowTimer.current = window.setTimeout(() => setExpandedRow(null), 100)
+  }
+
+  useLayoutEffect(() => {
+    if (!expandedRow?.row?.isConnected) {
+      setExpandedRowLayout(null)
+      return
+    }
+    const rowBounds = expandedRow.row.getBoundingClientRect()
+    const label = expandedRow.row.children[1]
+    if (!label) return
+    const labelStyle = window.getComputedStyle(label)
+    const measure = document.createElement('span')
+    measure.textContent = expandedRow.label
+    Object.assign(measure.style, {
+      position: 'fixed',
+      display: 'block',
+      visibility: 'hidden',
+      width: 'max-content',
+      whiteSpace: 'nowrap',
+      font: labelStyle.font,
+      letterSpacing: labelStyle.letterSpacing
+    })
+    document.body.appendChild(measure)
+    const naturalTextWidth = measure.getBoundingClientRect().width
+    measure.remove()
+    const widthNeeded = rowBounds.width + Math.max(0, naturalTextWidth - label.clientWidth) + 2
+    const width = Math.min(widthNeeded, Math.max(32, window.innerWidth - 16))
+    const left = Math.max(8, Math.min(rowBounds.left, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(rowBounds.top, window.innerHeight - rowBounds.height - 8))
+    setExpandedRowLayout({ left, top, width })
+  }, [expandedRow])
+
+  useLayoutEffect(() => () => window.clearTimeout(expandedRowTimer.current), [])
 
   const transformLines = transform => {
     const { lineStart, lineEnd } = getSelectedLineBounds()
@@ -95,7 +155,6 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     const content = line.replace(/^#{1,6}\s+/, '')
     return current === level ? content : '#'.repeat(level) + ' ' + content
   })
-  const paragraph = () => transformLines(line => line.replace(/^#{1,6}\s+/, ''))
   const quote = () => {
     const { lineStart, lineEnd } = getSelectedLineBounds()
     const lines = text.slice(lineStart, lineEnd).split('\n')
@@ -106,10 +165,10 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     const { lineStart, lineEnd } = getSelectedLineBounds()
     const lines = text.slice(lineStart, lineEnd).split('\n')
     const marker = ordered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s+/
-    const remove = lines.every(line => !line.trim() || marker.test(line))
+    const remove = lines.some(line => line.trim()) && lines.every(line => !line.trim() || marker.test(line))
     const numbersByIndent = new Map()
     return transformLines(line => {
-      if (!line.trim()) return line
+      if (!line.trim() && lines.length > 1) return line
       const indent = line.match(/^\s*/)[0]
       const content = line.slice(indent.length).replace(/^(?:\d+[.)]|[-*+])\s+/, '')
       if (remove) return indent + content
@@ -176,18 +235,6 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
       onRestoreSelection(start, end)
     }
   }
-  const addExternalLink = () => {
-    const rawUrl = window.prompt(t('pages.notes.markdownMenu.urlPrompt'), 'https://')?.trim()
-    if (!rawUrl) return
-    let url
-    try {
-      const parsed = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl)
-      if (!['http:', 'https:'].includes(parsed.protocol)) return
-      url = parsed.href
-    } catch { return }
-    const label = selectedText || url
-    return editSelection('[' + label + '](' + url + ')', start + 1, start + 1 + label.length)
-  }
   const clipboard = async cut => {
     try { await navigator.clipboard?.writeText(selectedText) } catch { /* Browser clipboard permission can be unavailable. */ }
     if (cut) return editSelection('', start)
@@ -205,7 +252,6 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     { key: 'inlineCode', icon: 'codeBlock', run: inlineFormat(String.fromCharCode(96)) }
   ]
   const paragraphActions = [
-    { key: 'paragraph', icon: 'paragraph', run: paragraph },
     ...Array.from({ length: 6 }, (_, index) => {
       const level = index + 1
       return { key: 'heading' + level, icon: 'heading' + level, run: heading(level) }
@@ -227,10 +273,13 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
   ]
   const rootActions = [
     { key: 'addLink', icon: 'link', run: () => {
-      const target = selectedText || t('pages.notes.markdownMenu.noteTitlePlaceholder')
+      const target = selectedText
       return editSelection('[[' + target + ']]', start + 2, start + 2 + target.length)
     } },
-    { key: 'externalLink', icon: 'external', run: addExternalLink }
+    { key: 'externalLink', icon: 'external', run: () => {
+      onExternalLink({ start, end })
+      return true
+    } }
   ]
   const clipboardActions = [
     { key: 'cut', icon: 'cut', disabled: !selectedText, run: () => clipboard(true) },
@@ -250,6 +299,10 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
       className="notes-context-row"
       aria-label={t('pages.notes.markdownMenu.' + action.key)}
       disabled={action.disabled}
+      onMouseEnter={event => showExpandedRow(event, action.icon ?? action.key)}
+      onMouseLeave={hideExpandedRow}
+      onFocus={event => showExpandedRow(event, action.icon ?? action.key)}
+      onBlur={hideExpandedRow}
       onMouseDown={event => event.preventDefault()}
       onClick={() => runAction(action)}
     >
@@ -269,6 +322,10 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
           data-menu-trigger={key}
           aria-haspopup="menu"
           aria-expanded={isOpen}
+          onMouseEnter={event => showExpandedRow(event, icon, true)}
+          onMouseLeave={hideExpandedRow}
+          onFocus={event => showExpandedRow(event, icon, true)}
+          onBlur={hideExpandedRow}
           onMouseDown={event => event.preventDefault()}
           onClick={() => {
             const submenu = menuRef.current?.querySelector('[data-submenu="' + key + '"]')
@@ -324,25 +381,52 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     }
   }
 
-  return createPortal(
-    <div
-      ref={menuRef}
-      className="notes-context-menu"
-      role="menu"
-      tabIndex={-1}
-      aria-label={t('pages.notes.markdownMenu.title')}
-      style={{ left: position.x, top: position.y }}
-      onKeyDown={handleKeyDown}
-      onContextMenu={event => event.preventDefault()}
-    >
-      {rootActions.map(renderAction)}
-      <div className="notes-context-separator" />
-      {renderSubmenu('format', 'format', markActions)}
-      {renderSubmenu('paragraphMenu', 'paragraph', paragraphActions)}
-      {renderSubmenu('insertMenu', 'insert', insertActions)}
-      <div className="notes-context-separator" />
-      {clipboardActions.map(renderAction)}
-    </div>,
-    document.body
+  return (
+    <>
+      {createPortal(
+        <div
+          ref={menuRef}
+          className="notes-context-menu"
+          role="menu"
+          tabIndex={-1}
+          aria-label={t('pages.notes.markdownMenu.title')}
+          style={{ left: position.x, top: position.y }}
+          onKeyDown={handleKeyDown}
+          onContextMenu={event => event.preventDefault()}
+        >
+          {rootActions.map(renderAction)}
+          <div className="notes-context-separator" />
+          {renderSubmenu('format', 'format', markActions)}
+          {renderSubmenu('paragraphMenu', 'paragraph', paragraphActions)}
+          {renderSubmenu('insertMenu', 'insert', insertActions)}
+          <div className="notes-context-separator" />
+          {clipboardActions.map(renderAction)}
+        </div>,
+        document.body
+      )}
+      {expandedRow && expandedRowLayout && createPortal(
+        <button
+          type="button"
+          className={'notes-context-row notes-context-row-expanded' + (expandedRow.hasChevron ? ' has-chevron' : '')}
+          aria-hidden="true"
+          tabIndex={-1}
+          style={{
+            ...expandedRowLayout,
+            font: expandedRow.font,
+            lineHeight: expandedRow.lineHeight,
+            letterSpacing: expandedRow.letterSpacing
+          }}
+          onMouseEnter={keepExpandedRow}
+          onMouseLeave={hideExpandedRow}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => expandedRow.row?.click()}
+        >
+          <ContextMenuIcon name={expandedRow.icon} />
+          <span>{expandedRow.label}</span>
+          {expandedRow.hasChevron && <svg className="notes-context-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>}
+        </button>,
+        document.body
+      )}
+    </>
   )
 }

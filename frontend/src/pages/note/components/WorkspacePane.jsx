@@ -130,6 +130,7 @@ export function WorkspacePane({
             key={`${paneKey}-${activeNote.id}`}
             note={activeNote}
             notes={notes}
+            canvasDocuments={canvasDocuments}
             onUpdateNote={onUpdateNote}
             onOpenNote={id => onOpenDocument(id, paneKey)}
             t={t}
