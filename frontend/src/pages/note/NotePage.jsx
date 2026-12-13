@@ -185,6 +185,7 @@ function NotePage({
         onDeleteFolder={deleteFolder}
         onDeleteCanvas={deleteCanvas}
         onReorder={onReorderNote}
+        onCloseMobile={() => setMobileExplorerOpen(false)}
         t={t}
       />
 

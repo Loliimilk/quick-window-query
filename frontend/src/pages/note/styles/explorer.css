@@ -23,6 +23,8 @@
   margin-bottom: 8px;
 }
 
+.notes-explorer-title-group{ display: flex; min-width: 0; align-items: center; gap: 4px; }
+
 .notes-explorer-heading h1{
   margin: 0;
   font-size: 16px;
@@ -56,6 +58,8 @@
   color: #fff;
   background: rgba(255, 255, 255, 0.08);
 }
+
+.notes-mobile-close-button{ display: none; }
 
 .notes-icon-button svg,
 .notes-mobile-list-button svg,
