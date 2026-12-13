@@ -23,6 +23,8 @@
 
   .notes-page.is-explorer-open .notes-explorer { transform: translateX(0); }
 
+  .notes-mobile-close-button { display: inline-flex; }
+
   .notes-page.is-explorer-open::after {
     position: absolute;
     inset: 0;
@@ -71,6 +73,8 @@
 }
 
 @media (max-width: 520px) {
+  .notes-explorer-actions { gap: 0; }
+  .notes-explorer-actions .notes-icon-button { width: 27px; height: 28px; }
   .notes-pane-tabbar { flex-basis: 38px; }
   .notes-document-tab { flex-basis: 145px; min-width: 82px; }
   .notes-document-tab > button:first-child { padding-left: 8px; font-size: 11px; }
@@ -86,6 +90,11 @@
   .notes-tool-button svg { width: 13px; height: 13px; }
   .notes-canvas-status { max-width: 108px; font-size: 10px; }
   .notes-canvas-zoom { right: 7px; bottom: 7px; }
+}
+
+@media (max-width: 360px) {
+  .notes-explorer-heading h1 { font-size: 14px; }
+  .notes-explorer-actions .notes-icon-button { width: 25px; height: 28px; }
 }
 
 @media (pointer: coarse) {

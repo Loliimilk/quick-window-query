@@ -88,6 +88,7 @@
       "grammarCount": "Грамматика · {{count}}",
       "noSearchResults": "Ничего не найдено.",
       "showNotes": "Показать список заметок",
+      "hideNotes": "Скрыть список заметок",
       "canvasDocument": "Английский холст",
       "graphView": "Граф",
         "graphSettings": "Настройки графа",

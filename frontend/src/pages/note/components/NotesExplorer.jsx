@@ -8,6 +8,7 @@ const canvasIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3"
 const noteIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3" /></svg>
 const graphIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 7.5 2.8M6 14l7.5-2.8" /><circle cx="4" cy="5.5" r="2" /><circle cx="4" cy="14.5" r="2" /><circle cx="16" cy="10" r="2" /></svg>
 const moreIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4" cy="10" r="1" /><circle cx="10" cy="10" r="1" /><circle cx="16" cy="10" r="1" /></svg>
+const collapseIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.5 4-6 6 6 6" /></svg>
 
 function ExplorerItem({ item, kind, depth, active, onOpen, onOpenBeside, onDragStart, onDragEnd, onActions, t }) {
   const title = kind === 'canvas' && item.id === CANVAS_DOCUMENT_ID && !item.name
@@ -27,7 +28,7 @@ function ExplorerItem({ item, kind, depth, active, onOpen, onOpenBeside, onDragS
   )
 }
 
-export function NotesExplorer({ notes, folders, canvases, activeFolderId, activeNoteId, query, setQuery, onOpen, onOpenBeside, onOpenGraph, onCreate, onCreateFolder, onCreateCanvas, onSelectFolder, onRenameFolder, onRenameCanvas, onMoveNote, onMoveCanvas, onDeleteFolder, onDeleteCanvas, onReorder, t }) {
+export function NotesExplorer({ notes, folders, canvases, activeFolderId, activeNoteId, query, setQuery, onOpen, onOpenBeside, onOpenGraph, onCreate, onCreateFolder, onCreateCanvas, onSelectFolder, onRenameFolder, onRenameCanvas, onMoveNote, onMoveCanvas, onDeleteFolder, onDeleteCanvas, onReorder, onCloseMobile, t }) {
   const [expanded, setExpanded] = useState(() => new Set(folders.map(folder => folder.id)))
   const [creating, setCreating] = useState(null)
   const [name, setName] = useState('')
@@ -180,7 +181,10 @@ export function NotesExplorer({ notes, folders, canvases, activeFolderId, active
 
   return <aside className="notes-explorer" aria-label={t('pages.notes.title')}>
     <div className="notes-explorer-top">
-      <div className="notes-explorer-heading"><h1>{t('pages.notes.title')}</h1><div className="notes-explorer-actions">
+      <div className="notes-explorer-heading"><div className="notes-explorer-title-group">
+        <button type="button" className="notes-icon-button notes-mobile-close-button" aria-label={t('pages.notes.hideNotes')} title={t('pages.notes.hideNotes')} onClick={onCloseMobile}>{collapseIcon}</button>
+        <h1>{t('pages.notes.title')}</h1>
+      </div><div className="notes-explorer-actions">
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newNote')} title={t('pages.notes.newNote')} onClick={onCreate}>{noteIcon}</button>
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newFolder')} title={t('pages.notes.newFolder')} onClick={() => beginCreate('folder')}>{folderIcon}</button>
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newCanvas')} title={t('pages.notes.newCanvas')} onClick={() => beginCreate('canvas')}>{canvasIcon}</button>
