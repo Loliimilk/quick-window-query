@@ -62,11 +62,11 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
     id: canvas.id,
     title: `${canvas.name || t('pages.notes.canvasDocument')}.canvas`
   })), [canvasDocuments, t])
-  const openWikiLink = useCallback(target => {
+  const openWikiLink = useCallback((target, beside) => {
     const linkedNote = findLinkedNote(target, notes)
     const linkedCanvas = canvasLinks.find(canvas => canvas.title.toLowerCase() === target.toLowerCase())
     const id = linkedNote?.id ?? linkedCanvas?.id
-    if (id) onOpenNote(id)
+    if (id) onOpenNote(id, beside)
   }, [notes, canvasLinks, onOpenNote])
   const wikiTitles = useMemo(() => [...new Set([
     ...notes.filter(item => item.id !== note.id).map(getNoteLinkTitle).filter(Boolean),
@@ -114,7 +114,7 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
       placeholderText: config.placeholderText,
       ariaLabel: config.ariaLabel,
       getCodeCopyLabels: () => editorConfigRef.current.codeCopyLabels,
-      onOpenWikiLink: target => editorConfigRef.current.onOpenWikiLink(target),
+      onOpenWikiLink: (target, beside) => editorConfigRef.current.onOpenWikiLink(target, beside),
       getWikiTitles: () => editorConfigRef.current.wikiTitles,
       onChange: text => {
         if (suppressEditorChangeRef.current) return
@@ -357,7 +357,7 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
             <ul>
               {backlinks.map(backlink => (
                 <li key={backlink.id}>
-                  <button type="button" onClick={() => onOpenNote(backlink.id)}>{getNoteTitle(backlink, t)}</button>
+                  <button type="button" onClick={event => onOpenNote(backlink.id, event.ctrlKey)}>{getNoteTitle(backlink, t)}</button>
                 </li>
               ))}
             </ul>

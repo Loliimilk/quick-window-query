@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createManualNote,
   createPhraseNote,
@@ -6,9 +6,55 @@ import {
   writeNotes
 } from './noteStore.js'
 import { readExplorer } from './explorerStore.js'
+import { languageExamples, languageForFolder, noteLanguages, practiceExamples, updateExampleExplanations } from './noteLanguages.js'
+
+const createExamples = examples => examples.map(sentence => updateExampleExplanations(createPhraseNote(sentence)))
+
+const starterCopy = {
+  ru: { title: 'Мои заметки', text: 'Здесь могут быть ваши заметки.' },
+  en: { title: 'My notes', text: 'You can write your own notes here.' }
+}
+
+const originalStarterCopy = {
+  en: starterCopy.en,
+  ja: { title: '自分のメモ', text: 'ここに自分のメモを書けます。' }
+}
+
+function createPersonalStarters() {
+  return Object.entries(noteLanguages).map(([id, language]) => {
+    const copy = starterCopy[language.targetLanguage] ?? starterCopy.en
+    return { ...createManualNote(copy.text, copy.title, language.personal), id: 'starter-personal-' + id }
+  })
+}
+
+function updatePersonalStarter(note) {
+  const languageId = Object.keys(noteLanguages).find(id => note.id === 'starter-personal-' + id)
+  if (!languageId || note.updatedAt !== note.createdAt) return note
+  const original = originalStarterCopy[languageId]
+  const copy = starterCopy[noteLanguages[languageId].targetLanguage]
+  if (!original || !copy || note.title !== original.title || note.text !== original.text) return note
+  if (note.title === copy.title && note.text === copy.text) return note
+  return { ...note, ...copy }
+}
+
+const starterBatches = [
+  ['qwq.notes.language-examples.v1', () => createExamples(languageExamples)],
+  ['qwq.notes.practice-examples.v1', () => createExamples(practiceExamples)],
+  ['qwq.notes.personal-starters.v1', createPersonalStarters]
+]
 
 export function useNotes() {
-  const [initialRead] = useState(() => readNotes())
+  const [initialRead] = useState(() => {
+    const result = readNotes()
+    if (result.error) return result
+    const { folders } = readExplorer()
+    return {
+      ...result,
+      notes: result.notes.map(note => note.sourceLanguage && languageForFolder(note.folderId, folders) !== note.sourceLanguage
+        ? { ...note, folderId: noteLanguages[note.sourceLanguage].phrases }
+        : note)
+    }
+  })
   const [notes, setNotes] = useState(initialRead.notes)
   const notesRef = useRef(notes)
   const [readError, setReadError] = useState(initialRead.error)
@@ -27,6 +73,21 @@ export function useNotes() {
     setSaveError(!saved)
     return saved
   }, [readError])
+
+  useEffect(() => {
+    if (readError) return
+    try {
+      for (const [key, createNotes] of starterBatches) {
+        if (window.localStorage.getItem(key)) continue
+        const missing = createNotes().filter(starter => !notesRef.current.some(note => note.id === starter.id))
+        if (missing.length && !commitNotes(current => [...current, ...missing], false)) return
+        window.localStorage.setItem(key, '1')
+      }
+      const current = notesRef.current
+      const updated = current.map(note => updatePersonalStarter(updateExampleExplanations(note)))
+      if (updated.some((note, index) => note !== current[index])) commitNotes(() => updated, false)
+    } catch { /* The examples can be retried after storage becomes available. */ }
+  }, [commitNotes, readError])
 
   const retrySave = useCallback(() => {
     if (readError) return
@@ -48,9 +109,10 @@ export function useNotes() {
   }, [])
 
   const handleAddPhraseToNotes = useCallback(sentence => {
-    const phraseNote = createPhraseNote(sentence, readExplorer().activeFolderId)
+    const phraseNote = createPhraseNote(sentence)
     const existingNote = notes.find(note =>
       note.source === phraseNote.source && note.sourceId === phraseNote.sourceId
+      && note.sourceLanguage === phraseNote.sourceLanguage
     )
 
     commitNotes(currentNotes => {

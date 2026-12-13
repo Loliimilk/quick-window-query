@@ -3,6 +3,7 @@ import { CANVASES_STORAGE_KEY, emptyCanvas, normalizeCanvas } from './canvasStor
 import { createCanvasDocument, createFolder, EXPLORER_STORAGE_KEY } from './explorerStore.js'
 import { createManualNote, normalizeNote, NOTES_STORAGE_KEY } from './noteStore.js'
 import { getNoteLinkTitle } from './wikiLinks.js'
+import { isLanguageCanvas, isLanguageFolder, languageForFolder, noteLanguages } from './noteLanguages.js'
 
 const format = 'qwq-notes'
 const manifestPath = 'manifest.json'
@@ -179,7 +180,7 @@ const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second
 const noteContent = ({ id: _id, title: _title, createdAt: _created, updatedAt: _updated, ...note }) => note
 const titleKey = title => title.toLocaleLowerCase()
 
-export function planNotesImport(input, notes, explorer, canvases) {
+export function planNotesImport(input, notes, explorer, canvases, destination = null) {
   const next = {
     notes: [...notes],
     explorer: { ...explorer, folders: [...explorer.folders], canvases: [...explorer.canvases] },
@@ -227,7 +228,7 @@ export function planNotesImport(input, notes, explorer, canvases) {
     return note.id
   }
   function folderForPath(parts) {
-    return parts.reduce((parent, name, i) => ensureFolder(name, parent, parts.slice(0, i + 1).join('/')), null)
+    return parts.reduce((parent, name, i) => ensureFolder(name, parent, parts.slice(0, i + 1).join('/')), destination)
   }
 
   for (const { path, text } of input.markdown) {
@@ -252,7 +253,8 @@ export function planNotesImport(input, notes, explorer, canvases) {
       const parent = mapFolder(folder.parentId, new Set([...ancestors, id]))
       const label = folderLabels.get(folder.parentId) + folder.name + '/'
       folderLabels.set(id, label)
-      const mapped = ensureFolder(folder.name, parent, label, claimed)
+      const mapped = isLanguageFolder(id) && next.explorer.folders.some(item => item.id === id)
+        ? id : ensureFolder(folder.name, parent, label, claimed)
       claimed.add(mapped)
       folderIds.set(id, mapped)
       return mapped
@@ -260,7 +262,16 @@ export function planNotesImport(input, notes, explorer, canvases) {
     source.folders.forEach(folder => mapFolder(folder.id))
     const claimedNotes = new Set()
     const noteIds = new Map(source.notes.map(note => {
-      const id = addNote({ ...note, folderId: mapFolder(note.folderId) }, folderLabels.get(note.folderId), claimedNotes)
+      let folderId = mapFolder(note.folderId)
+      let label = folderLabels.get(note.folderId)
+      if (note.sourceLanguage && languageForFolder(folderId, next.explorer.folders) !== note.sourceLanguage) {
+        const language = noteLanguages[note.sourceLanguage]
+        if (next.explorer.folders.some(folder => folder.id === language.phrases)) {
+          folderId = language.phrases
+          label = language.name + '/Phrases/'
+        }
+      }
+      const id = addNote({ ...note, folderId }, label, claimedNotes)
       claimedNotes.add(id)
       return [note.id, id]
     }))
@@ -282,6 +293,13 @@ export function planNotesImport(input, notes, explorer, canvases) {
         duplicates.push(folderLabels.get(canvas.folderId) + name)
         continue
       }
+      if (isLanguageCanvas(canvas.id) && next.explorer.canvases.some(item => item.id === canvas.id)
+        && equal(next.canvases[canvas.id] ?? emptyCanvas(), emptyCanvas())) {
+        next.canvases[canvas.id] = mapped
+        claimedCanvases.add(canvas.id)
+        additions.canvases.push(folderLabels.get(canvas.folderId) + name)
+        continue
+      }
       const document = createCanvasDocument(name, folderId)
       claimedCanvases.add(document.id)
       next.explorer.canvases.push(document)
@@ -292,7 +310,7 @@ export function planNotesImport(input, notes, explorer, canvases) {
   return { next, additions, notePreviews, duplicates, unsupported: input.unsupported ?? [] }
 }
 
-export function saveNotesImport(next) {
+export function saveNotesSnapshot(next) {
   const storage = window.localStorage
   const values = [
     [NOTES_STORAGE_KEY, JSON.stringify(next.notes)],

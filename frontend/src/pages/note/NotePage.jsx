@@ -4,9 +4,11 @@ import { useCanvas } from '../../features/notes/useCanvas.js'
 import { emptyCanvas, removeNoteFromCanvas } from '../../features/notes/canvasStore.js'
 import { createCanvasDocument, createFolder, readExplorer, writeExplorer } from '../../features/notes/explorerStore.js'
 import { getNoteTitle, matchesNote } from '../../features/notes/noteSelectors.js'
-import { exportNotes, planNotesImport, readNotesDrop, saveNotesImport } from '../../features/notes/notesArchive.js'
+import { exportNotes, planNotesImport, readNotesDrop, saveNotesSnapshot } from '../../features/notes/notesArchive.js'
+import { planFileDeletion, planFolderDeletion } from '../../features/notes/folderDeletion.js'
+import { isLanguageCanvas, isLanguageFolder, languageForFolder, languageForGraph, noteLanguages, personalNoteDestination } from '../../features/notes/noteLanguages.js'
 import {
-  CANVAS_DOCUMENT_ID,
+  DEFAULT_CANVAS_ID,
   GRAPH_DOCUMENT_ID,
   normalizeWorkspace,
   readWorkspace,
@@ -54,7 +56,7 @@ function NotePage({
   const importPreview = useMemo(() => {
     if (!importInput) return null
     try {
-      return planNotesImport(importInput, notes, explorer, canvases)
+      return planNotesImport(importInput, notes, explorer, canvases, explorer.activeFolderId)
     } catch {
       return null
     }
@@ -77,7 +79,7 @@ function NotePage({
     if (!importPreview) return
     const { next } = importPreview
     try {
-      saveNotesImport(next)
+      saveNotesSnapshot(next)
     } catch {
       setArchiveError('saveFailed')
       return
@@ -118,17 +120,16 @@ function NotePage({
     setWorkspaceState(current => updatePane(current, paneKey ?? current.activePane, documentId))
     const document = notes.find(note => note.id === documentId)
       ?? explorer.canvases.find(canvas => canvas.id === documentId)
-    if (document) setExplorer(current => ({ ...current, activeFolderId: document.folderId ?? null }))
+    const graphLanguage = languageForGraph(documentId)
+    if (document || graphLanguage) setExplorer(current => ({
+      ...current, activeFolderId: document?.folderId ?? noteLanguages[graphLanguage]?.root ?? null
+    }))
     setMobileExplorerOpen(false)
   }
 
   const openBeside = (documentId, sourcePane = workspace.activePane) => {
     const targetPane = sourcePane === 'primary' ? 'secondary' : 'primary'
-    setWorkspaceState(current => updatePane(current, targetPane, documentId))
-    const document = notes.find(note => note.id === documentId)
-      ?? explorer.canvases.find(canvas => canvas.id === documentId)
-    if (document) setExplorer(current => ({ ...current, activeFolderId: document.folderId ?? null }))
-    setMobileExplorerOpen(false)
+    openDocument(documentId, targetPane)
   }
 
   const closeDocument = (documentId, paneKey) => {
@@ -140,7 +141,7 @@ function NotePage({
       if (paneKey === 'primary' && !pane?.tabs.length) {
         return {
           ...current,
-          primary: { tabs: [CANVAS_DOCUMENT_ID], activeId: CANVAS_DOCUMENT_ID }
+          primary: { tabs: [DEFAULT_CANVAS_ID], activeId: DEFAULT_CANVAS_ID }
         }
       }
       return { ...current, [paneKey]: pane }
@@ -152,7 +153,7 @@ function NotePage({
   }
 
   const createNote = () => {
-    const id = onCreateNote?.('', '', explorer.activeFolderId)
+    const id = onCreateNote?.('', '', personalNoteDestination(explorer.activeFolderId))
     if (id) openDocument(id)
   }
 
@@ -168,7 +169,7 @@ function NotePage({
       if (event.target.closest?.('dialog[open]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault()
-        const id = onCreateNote?.('', '', explorer.activeFolderId)
+        const id = onCreateNote?.('', '', personalNoteDestination(explorer.activeFolderId))
         if (id) {
           setWorkspaceState(current => updatePane(current, current.activePane, id))
           setMobileExplorerOpen(false)
@@ -194,21 +195,8 @@ function NotePage({
     setCanvases(current => ({ ...current, [document.id]: emptyCanvas() }))
     openDocument(document.id)
   }
-  const folderHasItems = id => explorer.folders.some(item => item.parentId === id)
-    || explorer.canvases.some(item => item.folderId === id)
-    || notes.some(item => item.folderId === id)
-
-  const deleteFolder = id => {
-    const folder = explorer.folders.find(item => item.id === id)
-    if (!folder || folderHasItems(id)) return
-    setExplorer(current => ({
-      ...current,
-      folders: current.folders.filter(item => item.id !== id),
-      activeFolderId: current.activeFolderId === id ? folder.parentId : current.activeFolderId
-    }))
-  }
   const deleteCanvas = id => {
-    if (id === CANVAS_DOCUMENT_ID || !explorer.canvases.some(item => item.id === id)) return
+    if (isLanguageCanvas(id) || !explorer.canvases.some(item => item.id === id)) return
     setExplorer(current => ({ ...current, canvases: current.canvases.filter(item => item.id !== id) }))
     setCanvases(current => Object.fromEntries(Object.entries(current).filter(([canvasId]) => canvasId !== id)))
     setWorkspaceState(current => removeDocumentFromWorkspace(current, id))
@@ -219,21 +207,37 @@ function NotePage({
   }
   const requestFolderDelete = id => {
     const folder = explorer.folders.find(item => item.id === id)
-    if (folder) setDeleteRequest({ kind: 'folder', id, name: folder.name })
+    if (folder && !isLanguageFolder(id)) setDeleteRequest({ kind: 'folder', id, name: folder.name })
   }
   const requestCanvasDelete = id => {
     const canvas = explorer.canvases.find(item => item.id === id)
-    if (canvas && id !== CANVAS_DOCUMENT_ID) setDeleteRequest({ kind: 'canvas', id, name: canvas.name })
+    if (canvas && !isLanguageCanvas(id)) setDeleteRequest({ kind: 'canvas', id, name: canvas.name || t('pages.notes.canvasDocument') })
   }
+  const deletionState = { notes, explorer, canvases, workspace }
+  const folderDeletion = deleteRequest?.kind === 'folder' ? planFolderDeletion(deleteRequest.id, deletionState) : null
+  const fileDeletion = deleteRequest?.kind === 'files' ? planFileDeletion(deleteRequest.ids, deletionState) : null
+  const hasFolderContents = folderDeletion && Object.values(folderDeletion.counts).some(count => count > 0)
   const confirmDelete = () => {
     const { kind, id } = deleteRequest
-    if (kind === 'folder') deleteFolder(id)
+    if (kind === 'folder' || kind === 'files') {
+      const batch = folderDeletion ?? fileDeletion
+      if (!batch || (fileDeletion && !fileDeletion.count)) return
+      try {
+        saveNotesSnapshot(batch)
+      } catch {
+        setDeleteRequest(current => ({ ...current, error: true }))
+        return
+      }
+      onImportNotes(batch.notes)
+      setExplorer(batch.explorer)
+      acceptImportedCanvases(batch.canvases)
+      setWorkspaceState(batch.workspace)
+    }
     if (kind === 'canvas') deleteCanvas(id)
     if (kind === 'note') deleteNote(id)
     setDeleteRequest(null)
   }
-  const blockedDelete = deleteRequest?.kind === 'folder' && folderHasItems(deleteRequest.id)
-  const createNoteHere = (text = '', title = '') => onCreateNote?.(text, title, explorer.activeFolderId)
+  const createNoteHere = (text = '', title = '') => onCreateNote?.(text, title, personalNoteDestination(explorer.activeFolderId))
   return (
     <div className={`pages notes-page ${mobileExplorerOpen ? 'is-explorer-open' : ''} ${workspace.secondary ? 'has-split' : ''}`}>
       <NotesExplorer
@@ -248,18 +252,32 @@ function NotePage({
         setQuery={setQuery}
         onOpen={openDocument}
         onOpenBeside={openBeside}
-        onOpenGraph={() => openDocument(GRAPH_DOCUMENT_ID)}
+        onOpenGraph={event => {
+          const language = languageForFolder(explorer.activeFolderId, explorer.folders)
+          const id = noteLanguages[language]?.graph ?? GRAPH_DOCUMENT_ID
+          if (event.ctrlKey) openBeside(id)
+          else openDocument(id)
+        }}
         onCreate={createNote}
         onCreateFolder={createFolderHere}
         onCreateCanvas={createCanvasHere}
         onSelectFolder={id => setExplorer(current => ({ ...current, activeFolderId: id }))}
         onRenameFolder={(id, name) => setExplorer(current => ({ ...current, folders: current.folders.map(folder => folder.id === id ? { ...folder, name } : folder) }))}
         onRenameCanvas={(id, name) => setExplorer(current => ({ ...current, canvases: current.canvases.map(canvas => canvas.id === id ? { ...canvas, name } : canvas) }))}
-        onMoveNote={(id, folderId) => onUpdateNote?.(id, { folderId })}
-        onMoveCanvas={(id, folderId) => setExplorer(current => ({ ...current, canvases: current.canvases.map(canvas => canvas.id === id ? { ...canvas, folderId } : canvas) }))}
+        onMoveNote={(id, folderId) => {
+          const note = notes.find(item => item.id === id)
+          if (!note || (note.sourceLanguage && languageForFolder(folderId, explorer.folders) !== note.sourceLanguage)) return false
+          onUpdateNote?.(id, { folderId })
+          return true
+        }}
+        onMoveCanvas={(id, folderId) => {
+          if (isLanguageCanvas(id)) return
+          setExplorer(current => ({ ...current, canvases: current.canvases.map(canvas => canvas.id === id ? { ...canvas, folderId } : canvas) }))
+        }}
         onDeleteFolder={requestFolderDelete}
         onDeleteCanvas={requestCanvasDelete}
         onDeleteNote={requestNoteDelete}
+        onDeleteFiles={ids => setDeleteRequest({ kind: 'files', ids })}
         onReorder={onReorderNote}
         onCloseMobile={() => setMobileExplorerOpen(false)}
         t={t}
@@ -276,10 +294,17 @@ function NotePage({
       )}
       {deleteRequest && (
         <NotesDeleteDialog
-          title={blockedDelete ? deleteRequest.name : t('pages.notes.deleteNamed', { name: deleteRequest.name })}
-          message={t(blockedDelete ? 'pages.notes.folderNotEmpty' : 'pages.notes.deleteWarning.' + deleteRequest.kind)}
+          key={deleteRequest.id ?? 'files'}
+          title={fileDeletion ? t('pages.notes.deleteSelected') : t('pages.notes.deleteNamed', { name: deleteRequest.name })}
+          message={fileDeletion
+            ? t('pages.notes.deleteWarning.files', { count: fileDeletion.count })
+            : hasFolderContents
+            ? t('pages.notes.deleteWarning.folderContents')
+            : t('pages.notes.deleteWarning.' + deleteRequest.kind)}
+          delay={folderDeletion || fileDeletion ? 3000 : 0}
+          error={deleteRequest.error ? t('pages.notes.deleteFailed') : null}
           onClose={() => setDeleteRequest(null)}
-          onConfirm={blockedDelete ? null : confirmDelete}
+          onConfirm={(deleteRequest.kind === 'folder' && !folderDeletion) || fileDeletion?.count === 0 ? null : confirmDelete}
           t={t}
         />
       )}
@@ -307,6 +332,7 @@ function NotePage({
             notes={notes}
             canvases={canvases}
             canvasDocuments={explorer.canvases}
+            folders={explorer.folders}
             setCanvasFor={setCanvasFor}
             workspace={workspace}
             onSetActivePane={paneKey => setWorkspaceState(current => ({ ...current, activePane: paneKey }))}
@@ -328,6 +354,7 @@ function NotePage({
                 notes={notes}
                 canvases={canvases}
                 canvasDocuments={explorer.canvases}
+                folders={explorer.folders}
                 setCanvasFor={setCanvasFor}
                 workspace={workspace}
                 onSetActivePane={paneKey => setWorkspaceState(current => ({ ...current, activePane: paneKey }))}

@@ -636,7 +636,7 @@ function markdownEditorInteractions(onOpenWikiLink) {
       if (!link) return false
       event.preventDefault()
       event.stopPropagation()
-      if (link.dataset.wikiTarget) onOpenWikiLink(link.dataset.wikiTarget)
+      if (link.dataset.wikiTarget) onOpenWikiLink(link.dataset.wikiTarget, event.ctrlKey)
       const url = link.dataset.externalLink
       if (/^https?:\/\//i.test(url ?? '')) window.open(url, '_blank', 'noopener,noreferrer')
       return true

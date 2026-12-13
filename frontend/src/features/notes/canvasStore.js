@@ -103,6 +103,7 @@ export function writeCanvases(canvases) {
     const normalized = Object.fromEntries(Object.entries(canvases).map(([id, value]) => [id, normalizeCanvas(value)]))
     window.localStorage.setItem(CANVASES_STORAGE_KEY, JSON.stringify(normalized))
     if (normalized[LEGACY_CANVAS_ID]) writeCanvas(normalized[LEGACY_CANVAS_ID])
+    else window.localStorage.removeItem(STORAGE_KEY)
     return true
   } catch {
     return false
@@ -137,9 +138,13 @@ export function createCanvasEdge(from, to) {
 }
 
 export function removeNoteFromCanvas(canvas, noteId) {
+  return removeNotesFromCanvas(canvas, new Set([String(noteId)]))
+}
+
+export function removeNotesFromCanvas(canvas, noteIds) {
   const normalized = normalizeCanvas(canvas)
   const removedNodeIds = new Set(normalized.nodes
-    .filter(node => node.type === 'note' && node.noteId === String(noteId))
+    .filter(node => node.type === 'note' && noteIds.has(node.noteId))
     .map(node => node.id))
 
   if (removedNodeIds.size === 0) {

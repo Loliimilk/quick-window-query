@@ -1,10 +1,13 @@
+import { languageForGraph, noteLanguages } from './noteLanguages.js'
+
 export const CANVAS_DOCUMENT_ID = 'canvas:english'
+export const DEFAULT_CANVAS_ID = noteLanguages.en.canvas
 export const GRAPH_DOCUMENT_ID = 'graph:all'
 
 const STORAGE_KEY = 'qwq.notes.workspace.v1'
 
 function isDocumentIdValid(id, notes, canvasIds) {
-  return id === GRAPH_DOCUMENT_ID || canvasIds.includes(id) || notes.some(note => note.id === id)
+  return id === GRAPH_DOCUMENT_ID || Boolean(languageForGraph(id)) || canvasIds.includes(id) || notes.some(note => note.id === id)
 }
 
 function defaultDocumentId(notes, preferredNoteId) {
@@ -12,7 +15,7 @@ function defaultDocumentId(notes, preferredNoteId) {
     return preferredNoteId
   }
 
-  return notes.find(note => note.phrase)?.id ?? notes[0]?.id ?? CANVAS_DOCUMENT_ID
+  return notes.find(note => note.phrase)?.id ?? notes[0]?.id ?? DEFAULT_CANVAS_ID
 }
 
 function normalizePane(pane, notes, fallbackId, canvasIds) {
@@ -25,7 +28,7 @@ function normalizePane(pane, notes, fallbackId, canvasIds) {
   return { tabs: nextTabs, activeId }
 }
 
-export function normalizeWorkspace(value, notes, preferredNoteId = null, canvasIds = [CANVAS_DOCUMENT_ID]) {
+export function normalizeWorkspace(value, notes, preferredNoteId = null, canvasIds = [DEFAULT_CANVAS_ID]) {
   const fallbackId = defaultDocumentId(notes, preferredNoteId)
   const source = value && typeof value === 'object' ? value : {}
   const primary = normalizePane(source.primary, notes, fallbackId, canvasIds)
@@ -40,7 +43,7 @@ export function normalizeWorkspace(value, notes, preferredNoteId = null, canvasI
   }
 }
 
-export function readWorkspace(notes, preferredNoteId = null, canvasIds = [CANVAS_DOCUMENT_ID]) {
+export function readWorkspace(notes, preferredNoteId = null, canvasIds = [DEFAULT_CANVAS_ID]) {
   if (typeof window === 'undefined') {
     return normalizeWorkspace(null, notes, preferredNoteId, canvasIds)
   }
@@ -64,7 +67,7 @@ export function readWorkspace(notes, preferredNoteId = null, canvasIds = [CANVAS
   }
 }
 
-export function writeWorkspace(workspace, notes, canvasIds = [CANVAS_DOCUMENT_ID]) {
+export function writeWorkspace(workspace, notes, canvasIds = [DEFAULT_CANVAS_ID]) {
   if (typeof window === 'undefined') return
 
   try {
@@ -99,7 +102,7 @@ export function removeDocumentFromWorkspace(workspace, docId) {
 
   return {
     ...workspace,
-    primary: primary.tabs.length ? primary : { tabs: [CANVAS_DOCUMENT_ID], activeId: CANVAS_DOCUMENT_ID },
+    primary: primary.tabs.length ? primary : { tabs: [DEFAULT_CANVAS_ID], activeId: DEFAULT_CANVAS_ID },
     secondary,
     activePane: workspace.activePane === 'secondary' && !secondary ? 'primary' : workspace.activePane
   }

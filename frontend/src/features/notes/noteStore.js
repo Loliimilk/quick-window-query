@@ -43,6 +43,12 @@ function normalizePart(part) {
   }
 }
 
+function phraseLanguage(phrase) {
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase)) return 'ja'
+  if (/[a-z]/i.test(phrase) && !/\p{L}/u.test(phrase.replace(/[\x00-\x7f]/g, ''))) return 'en'
+  return null
+}
+
 export function normalizeNote(note) {
   if (!note || typeof note !== 'object' || !note.id) {
     return null
@@ -55,6 +61,8 @@ export function normalizeNote(note) {
     id: String(note.id),
     source: typeof note.source === 'string' ? note.source : 'manual',
     sourceId: note.sourceId == null ? null : String(note.sourceId),
+    sourceLanguage: Object.hasOwn(noteLanguages, note.sourceLanguage) ? note.sourceLanguage
+      : note.sourceLanguage === undefined && ['default', 'llm'].includes(note.source) ? phraseLanguage(note.phrase ?? '') : null,
     folderId: typeof note.folderId === 'string' ? note.folderId : null,
     title: typeof note.title === 'string' ? note.title : '',
     phrase: typeof note.phrase === 'string' ? note.phrase : '',
@@ -104,14 +112,18 @@ export function writeNotes(notes) {
 
 export function createPhraseNote(sentence, folderId = null) {
   const now = getNow()
-  const source = sentence.source === 'llm' ? 'llm' : 'default'
+  const source = ['llm', 'example'].includes(sentence.source) ? sentence.source : 'default'
+  const phrase = getSentenceText(sentence)
+  const sourceLanguage = Object.hasOwn(noteLanguages, sentence.sourceLanguage) ? sentence.sourceLanguage
+    : phraseLanguage(phrase)
 
   return {
-    id: `note-${source}-${sentence.id}`,
+    id: `note-${source}-${sourceLanguage ?? 'unknown'}-${sentence.id}`,
     source,
     sourceId: String(sentence.id),
-    folderId,
-    phrase: getSentenceText(sentence),
+    sourceLanguage,
+    folderId: noteLanguages[sourceLanguage]?.phrases ?? folderId,
+    phrase,
     parts: sentence.parts.map(part => ({ text: part.text })),
     translation: sentence.translation,
     explanations: sentence.constructions.map(construction => ({
@@ -133,6 +145,7 @@ export function createManualNote(text = '', title = '', folderId = null) {
     id: createId('note'),
     source: 'manual',
     sourceId: null,
+    sourceLanguage: null,
     folderId,
     title,
     phrase: '',
@@ -144,3 +157,4 @@ export function createManualNote(text = '', title = '', folderId = null) {
     updatedAt: now
   }
 }
+import { noteLanguages } from './noteLanguages.js'

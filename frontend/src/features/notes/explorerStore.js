@@ -1,4 +1,6 @@
 import { CANVAS_DOCUMENT_ID } from './workspaceStore.js'
+import { noteLanguages } from './noteLanguages.js'
+import { readCanvases } from './canvasStore.js'
 
 export const EXPLORER_STORAGE_KEY = 'qwq.notes.explorer.v1'
 
@@ -15,16 +17,21 @@ export function createCanvasDocument(name, folderId = null) {
 }
 
 export function normalizeExplorer(value) {
-  const folders = Array.isArray(value?.folders) ? value.folders
+  let folders = Array.isArray(value?.folders) ? value.folders
     .filter(folder => folder && typeof folder.id === 'string' && typeof folder.name === 'string')
     .map(folder => ({ id: folder.id, name: folder.name, parentId: folder.parentId ?? null })) : []
+  const builtInFolders = Object.values(noteLanguages).flatMap(language => [
+    { id: language.root, name: language.name, parentId: null },
+    { id: language.phrases, name: 'Phrases', parentId: language.root },
+    { id: language.personal, name: 'Personal notes', parentId: language.root }
+  ])
+  folders = [...builtInFolders, ...folders.filter(folder => !builtInFolders.some(item => item.id === folder.id))]
   const folderIds = new Set(folders.map(folder => folder.id))
-  const canvases = Array.isArray(value?.canvases) ? value.canvases
+  let canvases = Array.isArray(value?.canvases) ? value.canvases
     .filter(canvas => canvas && typeof canvas.id === 'string' && typeof canvas.name === 'string')
     .map(canvas => ({ id: canvas.id, name: canvas.id === CANVAS_DOCUMENT_ID && canvas.name === 'English canvas' ? '' : canvas.name, folderId: folderIds.has(canvas.folderId) ? canvas.folderId : null })) : []
-  if (!canvases.some(canvas => canvas.id === CANVAS_DOCUMENT_ID)) {
-    canvases.unshift({ id: CANVAS_DOCUMENT_ID, name: '', folderId: null })
-  }
+  const mainCanvases = Object.values(noteLanguages).map(language => ({ id: language.canvas, name: 'Canvas', folderId: language.root }))
+  canvases = [...mainCanvases, ...canvases.filter(canvas => !mainCanvases.some(item => item.id === canvas.id))]
   return {
     folders: folders.map(folder => ({ ...folder, parentId: folderIds.has(folder.parentId) && folder.parentId !== folder.id ? folder.parentId : null })),
     canvases,
@@ -33,11 +40,17 @@ export function normalizeExplorer(value) {
 }
 
 export function readExplorer() {
+  let saved
   try {
-    return normalizeExplorer(JSON.parse(window.localStorage.getItem(EXPLORER_STORAGE_KEY) ?? 'null'))
-  } catch {
-    return normalizeExplorer(null)
+    saved = JSON.parse(window.localStorage.getItem(EXPLORER_STORAGE_KEY) ?? 'null')
+  } catch { /* Start from the built-in folders if the explorer cannot be read. */ }
+  const explorer = normalizeExplorer(saved)
+  const legacyDocument = explorer.canvases.find(canvas => canvas.id === CANVAS_DOCUMENT_ID)
+  explorer.canvases = explorer.canvases.filter(canvas => canvas.id !== CANVAS_DOCUMENT_ID)
+  if (readCanvases()[CANVAS_DOCUMENT_ID]?.nodes.length) {
+    explorer.canvases.push({ id: CANVAS_DOCUMENT_ID, name: legacyDocument?.name ?? '', folderId: noteLanguages.en.root })
   }
+  return explorer
 }
 
 export function writeExplorer(explorer) {

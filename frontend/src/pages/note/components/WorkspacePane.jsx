@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
-import { CANVAS_DOCUMENT_ID, GRAPH_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
+import { CANVAS_DOCUMENT_ID, DEFAULT_CANVAS_ID, GRAPH_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
+import { isLanguageCanvas, languageForFolder, languageForGraph, noteLanguages } from '../../../features/notes/noteLanguages.js'
 import CanvasView from './CanvasView.jsx'
 import GraphView from './GraphView.jsx'
 import NoteEditor from './NoteEditor.jsx'
+import { LanguageReview } from './LanguageReview.jsx'
 
 export function WorkspacePane({
   paneKey,
@@ -11,6 +13,7 @@ export function WorkspacePane({
   notes,
   canvases,
   canvasDocuments,
+  folders,
   setCanvasFor,
   workspace,
   onSetActivePane,
@@ -24,7 +27,22 @@ export function WorkspacePane({
   t
 }) {
   const activeId = pane?.activeId
+  const [canvasModes, setCanvasModes] = useState({})
   const activeNote = notes.find(note => note.id === activeId)
+  const activeCanvas = canvasDocuments.find(item => item.id === activeId)
+  const activeLanguage = languageForGraph(activeId)
+    ?? languageForFolder((activeNote ?? activeCanvas)?.folderId, folders)
+  const scopedNotes = activeLanguage ? notes.filter(note => languageForFolder(note.folderId, folders) === activeLanguage) : notes
+  const scopedCanvases = activeLanguage
+    ? canvasDocuments.filter(canvas => languageForFolder(canvas.folderId, folders) === activeLanguage)
+    : canvasDocuments
+  const mainCanvasId = noteLanguages[activeLanguage]?.canvas ?? DEFAULT_CANVAS_ID
+  const showCanvasModes = isLanguageCanvas(activeId)
+  const canvasMode = canvasModes[activeId] ?? 'review'
+  const openFromPane = (id, beside) => {
+    if (beside) onOpenBeside(id, paneKey)
+    else onOpenDocument(id, paneKey)
+  }
   const siblingPane = paneKey === 'primary' ? workspace.secondary : workspace.primary
   const siblingNote = notes.find(note => note.id === siblingPane?.activeId)
 
@@ -39,9 +57,13 @@ export function WorkspacePane({
           {(pane?.tabs ?? []).map(docId => {
             const canvasDocument = canvasDocuments.find(item => item.id === docId)
             const isCanvas = Boolean(canvasDocument)
-            const isGraph = docId === GRAPH_DOCUMENT_ID
+            const graphLanguage = languageForGraph(docId)
+            const isGraph = docId === GRAPH_DOCUMENT_ID || graphLanguage
             const note = isCanvas ? null : notes.find(item => item.id === docId)
-            const label = isGraph ? t('pages.notes.graphView') : canvasDocument ? (canvasDocument.name || t('pages.notes.canvasDocument')) : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
+            const label = graphLanguage ? t('pages.notes.languageGraph', { language: t('pages.notes.languageNames.' + graphLanguage) })
+              : isGraph ? t('pages.notes.graphView')
+                : isLanguageCanvas(docId) ? t('pages.notes.languageCanvas', { language: t('pages.notes.languageNames.' + languageForFolder(canvasDocument?.folderId, folders)) })
+                  : canvasDocument ? (canvasDocument.name || t('pages.notes.canvasDocument')) : note ? getNoteTitle(note, t) : t('pages.notes.untitled')
 
             return (
               <div key={docId} className={`notes-document-tab ${activeId === docId ? 'is-active' : ''}`}>
@@ -49,7 +71,7 @@ export function WorkspacePane({
                   type="button"
                   role="tab"
                   aria-selected={activeId === docId}
-                  onClick={() => onOpenDocument(docId, paneKey)}
+                  onClick={event => openFromPane(docId, event.ctrlKey)}
                   title={label}
                 >
                   <span>{label}</span>
@@ -92,7 +114,7 @@ export function WorkspacePane({
             </button>
           )}
           {paneKey === 'primary' && !workspace.secondary && !canvasDocuments.some(item => item.id === activeId) && (
-            <button type="button" className="notes-open-beside-action" onClick={() => onOpenBeside(CANVAS_DOCUMENT_ID, 'primary')}>
+            <button type="button" className="notes-open-beside-action" onClick={() => onOpenBeside(mainCanvasId, 'primary')}>
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="1.5" /><path d="M10 4v12" /></svg>
               <span>{t('pages.notes.openCanvasBeside')}</span>
             </button>
@@ -106,39 +128,60 @@ export function WorkspacePane({
       </header>
 
       <div className="notes-pane-content" onFocusCapture={() => onSetActivePane(paneKey)}>
-        {activeId === GRAPH_DOCUMENT_ID ? (
+        {activeId === GRAPH_DOCUMENT_ID || languageForGraph(activeId) ? (
           <GraphView
-            notes={notes}
-            canvasDocuments={canvasDocuments}
+            key={activeId}
+            notes={scopedNotes}
+            canvasDocuments={scopedCanvases}
             canvases={canvases}
-            onOpenDocument={onOpenDocument}
-            paneKey={paneKey}
+            onOpenDocument={openFromPane}
+            automaticTopics={Boolean(languageForGraph(activeId))}
             t={t}
           />
         ) : canvasDocuments.some(item => item.id === activeId) ? (
+          <div className="notes-language-canvas">
+            {showCanvasModes && (
+              <div className="notes-canvas-toolbar notes-language-modes">
+                {['review', 'board'].map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={`notes-tool-button ${canvasMode === mode ? 'is-active' : ''}`}
+                    aria-pressed={canvasMode === mode}
+                    onClick={() => setCanvasModes(current => ({ ...current, [activeId]: mode }))}
+                  >{t('pages.notes.languageCanvasModes.' + mode)}</button>
+                ))}
+              </div>
+            )}
+            {showCanvasModes && canvasMode === 'review' ? (
+              <LanguageReview notes={scopedNotes} onOpen={openFromPane} t={t} />
+            ) : (
           <CanvasView
+            key={activeId}
             canvas={canvases[activeId] ?? { nodes: [], edges: [], viewport: { x: 0, y: 0, scale: 1 } }}
             setCanvas={update => setCanvasFor(activeId, update)}
-            notes={notes}
+            notes={activeId === CANVAS_DOCUMENT_ID ? notes : scopedNotes}
             onOpenNote={id => onOpenBeside(id, paneKey)}
             t={t}
             isSplit={Boolean(workspace.secondary)}
             selectedNoteId={siblingNote?.id ?? null}
           />
+            )}
+          </div>
         ) : activeNote ? (
           <NoteEditor
             key={`${paneKey}-${activeNote.id}`}
             note={activeNote}
-            notes={notes}
-            canvasDocuments={canvasDocuments}
+            notes={scopedNotes}
+            canvasDocuments={scopedCanvases}
             onUpdateNote={onUpdateNote}
-            onOpenNote={id => onOpenDocument(id, paneKey)}
+            onOpenNote={openFromPane}
             t={t}
           />
         ) : (
           <div className="notes-workspace-empty">
             <p>{t('pages.notes.emptyWorkspace')}</p>
-            <button type="button" onClick={() => onOpenDocument(CANVAS_DOCUMENT_ID, paneKey)}>{t('pages.notes.openCanvas')}</button>
+            <button type="button" onClick={() => onOpenDocument(DEFAULT_CANVAS_ID, paneKey)}>{t('pages.notes.openCanvas')}</button>
           </div>
         )}
       </div>
