@@ -274,7 +274,7 @@ def run_local_model(model_name, run, *, context_size=4096):
     except ImportError as error:
         raise HTTPException(
             status_code=503,
-            detail="Local LLM is not installed. Run scripts/setup-llm.bat.",
+            detail="Local LLM is not installed. Install the local translation service dependencies.",
         ) from error
 
     with model_lock:

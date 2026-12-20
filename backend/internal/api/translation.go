@@ -124,7 +124,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	request.Header.Set("Content-Type", "application/json")
 	response, err := localLLMClient.Do(request)
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"detail": "Local LLM is unavailable. Run scripts/start.bat after installing the LLM dependency."})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"detail": "Local LLM is unavailable. Check that the local translation service is running."})
 		return
 	}
 	defer response.Body.Close()
