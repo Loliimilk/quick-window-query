@@ -62,7 +62,7 @@ func NewServer(sc *capture.ScreenCapture) *Server {
 		Handler:           s.mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		WriteTimeout:      630 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	return s
@@ -75,6 +75,8 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("/capture/settings", s.handleCaptureSettings)
 	s.mux.HandleFunc("/system-info", s.handleSystemInfo)
 	s.mux.HandleFunc("/ocr-result", s.handleOCRResult)
+	s.mux.HandleFunc("/llm/models", s.handleLocalLLMModels)
+	s.mux.HandleFunc("/translate", s.handleTranslate)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

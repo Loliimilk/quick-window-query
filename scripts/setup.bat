@@ -28,6 +28,8 @@ if not exist ".venv\Scripts\python.exe" (
 )
 .venv\Scripts\python.exe -m pip install -r python\requirements.txt
 if errorlevel 1 goto :failed
+call scripts\setup-llm.bat
+if errorlevel 1 goto :failed
 npm.cmd --prefix frontend ci
 if errorlevel 1 goto :failed
 go -C backend mod download

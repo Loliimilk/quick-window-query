@@ -11,6 +11,8 @@
 
 .env
 .env.local
+.env.*
+!.env.example
 
 .idea/
 .vscode/
@@ -32,4 +34,10 @@ yarn-debug.log*
 yarn-error.log*
 
 .DS_Store
-**/models
+**/models/*
+!/models/.gitkeep
+
+# Keep local service data out of Git
+/python/llm_service/*/
+/private/llm/
+**/*.prompt

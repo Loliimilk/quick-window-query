@@ -1,8 +1,9 @@
 const STORAGE_KEY = 'qwq.settings.v1'
 
 const defaults = {
-  translationMode: 'translator',
-  localLlmModel: 'llama3.1',
+  targetLanguage: 'ru',
+  translationMode: 'llm',
+  localLlmModel: 'qwen2.5',
   captureIntervalSeconds: 1
 }
 
@@ -14,8 +15,13 @@ let captureSettingsSyncQueue = Promise.resolve()
 let captureSettingsRevision = 0
 
 const allowedValues = {
-  translationMode: ['translator', 'llm'],
+  translationMode: ['llm'],
   localLlmModel: ['llama3.1', 'qwen2.5', 'gemma2']
+}
+
+export function preferredInstalledModel(inventory, available) {
+  const local = available.filter(id => allowedValues.localLlmModel.includes(id))
+  return local.includes(inventory.default_model) ? inventory.default_model : local[0]
 }
 
 function clampNumber(value, fallback, range) {
@@ -54,6 +60,7 @@ export function normalizeSettings(value) {
   const settings = value && typeof value === 'object' ? value : {}
 
   return {
+    targetLanguage: /^[a-z]{2,3}$/.test(settings.targetLanguage ?? '') ? settings.targetLanguage : defaults.targetLanguage,
     translationMode: normalizeChoice(settings.translationMode, defaults.translationMode, allowedValues.translationMode),
     localLlmModel: normalizeChoice(settings.localLlmModel, defaults.localLlmModel, allowedValues.localLlmModel),
     captureIntervalSeconds: clampNumber(

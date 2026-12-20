@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
+  preferredInstalledModel,
   readSettings,
   settingRanges,
   syncCaptureInterval,
@@ -8,10 +9,13 @@ import {
 } from '../../features/settings/settingsStore.js'
 import './settings.css'
 
-const HARDWARE_CACHE_KEY = 'qwq.hardware-check.v4'
-const MINIMUM_HOST_MEMORY_GIB = 3.5
-const MINIMUM_CPU_THREADS = 4
-const SUITABLE_CPU_THREADS = 8
+const HARDWARE_CACHE_KEY = 'qwq.hardware-check.v5'
+const MODEL_CACHE_KEY = 'qwq.model-inventory.v1'
+const SYSTEM_MEMORY_RESERVE_GIB = 4
+const MODEL_RUNTIME_MEMORY_GIB = 2.5
+const GPU_RUNTIME_MEMORY_GIB = 0.75
+const SCORE_WEIGHTS = { ram: 0.5, gpu: 0.35, cpu: 0.15, cpuOnlyRam: 0.7, cpuOnlyCpu: 0.3 }
+const SUITABILITY_SCORE = { ideal: 80, borderline: 70 }
 let hardwareSnapshotRequest = null
 let hardwareSnapshotForSession = null
 let hardwareSnapshotError = null
@@ -31,9 +35,16 @@ function requestHardwareSnapshot(force = false) {
   if (!hardwareSnapshotRequest) {
     hardwareSnapshotRequest = (async () => {
       try {
-        const response = await fetch('/api/system-info', { cache: 'no-store' })
+        const [response, inventory] = await Promise.all([
+          fetch('/api/system-info', { cache: 'no-store' }),
+          fetch('/api/llm/models', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
+            .then(result => result.ok ? result.json() : null)
+            .catch(() => null),
+        ])
         if (!response.ok) throw new Error('System info endpoint unavailable')
         const data = await response.json()
+        data.accelerated_gpus = Array.isArray(inventory?.accelerated_gpus)
+          ? inventory.accelerated_gpus : null
         const checkedAt = Date.now()
         hardwareSnapshotForSession = { data, checkedAt }
         hardwareSnapshotError = null
@@ -76,12 +87,17 @@ const interfaceLanguages = [...interfaceLanguageOptions].sort((a, b) =>
   a.label.localeCompare(b.label, 'en', { sensitivity: 'base' })
 )
 
-// Memory estimates assume a 4-bit local model and leave some memory for the OS.
+// Q4_K_M file sizes; runtime estimate covers context and inference buffers.
 const localLlmModels = [
-  { value: 'qwen2.5', label: 'Qwen 2.5', size: '7B', minMemoryGiB: 5.5, idealMemoryGiB: 8, rank: 1 },
-  { value: 'llama3.1', label: 'Llama 3.1', size: '8B', minMemoryGiB: 6.5, idealMemoryGiB: 9, rank: 2 },
-  { value: 'gemma2', label: 'Gemma 2', size: '9B', minMemoryGiB: 7.5, idealMemoryGiB: 10, rank: 3 }
+  { value: 'qwen2.5', label: 'Qwen 2.5', tier: 'simple', size: '7B', minMemoryGiB: 4.68, cpuThreads: 8, rank: 1 },
+  { value: 'llama3.1', label: 'Llama 3.1', tier: 'medium', size: '8B', minMemoryGiB: 4.92, cpuThreads: 10, rank: 2 },
+  { value: 'gemma2', label: 'Gemma 2', tier: 'advanced', size: '9B', minMemoryGiB: 5.76, cpuThreads: 12, rank: 3 }
 ]
+
+function modelDisplayName(model, t) {
+  return model.tier ? t(`pages.settings.hardware.modelTiers.${model.tier}`) : model.label
+}
+
 
 function readHardwareCache() {
   if (typeof window === 'undefined') return null
@@ -97,6 +113,25 @@ function readHardwareCache() {
   }
 }
 
+function readModelCache() {
+  if (typeof window === 'undefined') return null
+  try {
+    const models = JSON.parse(window.localStorage.getItem(MODEL_CACHE_KEY))?.models
+    return Array.isArray(models) && models.every(model => typeof model.id === 'string' && typeof model.available === 'boolean')
+      ? models : null
+  } catch {
+    return null
+  }
+}
+
+function writeModelCache(models) {
+  try {
+    window.localStorage.setItem(MODEL_CACHE_KEY, JSON.stringify({ models: models.map(({ id, available }) => ({ id, available: Boolean(available) })) }))
+  } catch {
+    // The current inventory remains available for this visit.
+  }
+}
+
 function writeHardwareCache(data, checkedAt) {
   try {
     window.localStorage.setItem(HARDWARE_CACHE_KEY, JSON.stringify({ data, checkedAt }))
@@ -105,54 +140,56 @@ function writeHardwareCache(data, checkedAt) {
   }
 }
 
-function getModelMemoryCapacity(hardware) {
-  if (!hardware) return null
-
-  const ram = Number(hardware.total_ram_gib)
-  const nvidiaGPUs = Array.isArray(hardware.nvidia_gpus) ? hardware.nvidia_gpus : []
-  const vram = nvidiaGPUs
-    .filter(gpu => gpu && typeof gpu === 'object')
-    .map(gpu => Number(gpu.total_vram_gib))
-    .filter(Number.isFinite)
-  const gpuCapacity = vram.length ? Math.max(...vram) : 0
-  const capacity = Math.max(Number.isFinite(ram) ? ram : 0, gpuCapacity)
-
-  return capacity > 0 ? capacity : null
-}
-
 function getModelFits(hardware) {
-  const capacity = getModelMemoryCapacity(hardware)
-  if (capacity == null) return []
-  const hostRAM = Number(hardware.total_ram_gib)
-  const enoughHostRAM = Number.isFinite(hostRAM) && hostRAM >= MINIMUM_HOST_MEMORY_GIB
-  const cpuThreads = Number(hardware.cpu_threads)
-  const cpuThreadsKnown = Number.isFinite(cpuThreads) && cpuThreads > 0
-  const nvidiaGPUs = Array.isArray(hardware.nvidia_gpus) ? hardware.nvidia_gpus : []
-  const gpuVRAM = nvidiaGPUs
-    .filter(gpu => gpu && typeof gpu === 'object')
-    .map(gpu => Number(gpu.total_vram_gib))
-    .filter(Number.isFinite)
-  const bestGPUCapacity = gpuVRAM.length ? Math.max(...gpuVRAM) : 0
+  const ram = Number(hardware?.total_ram_gib)
+  if (!Number.isFinite(ram) || ram <= 0) return []
+  const threads = Number(hardware.cpu_threads)
+  const acceleratedGPUs = hardware.accelerated_gpus ?? []
+  const gpuMemory = Math.max(0, ...acceleratedGPUs
+    .map(gpu => Number(gpu?.free_vram_gib ?? gpu?.total_vram_gib))
+    .filter(Number.isFinite))
+  const availableRam = Math.max(0, ram - SYSTEM_MEMORY_RESERVE_GIB)
+  const cpuKnown = Number.isFinite(threads) && threads > 0
 
   return localLlmModels.map(model => {
-    let fit = 'insufficient'
-    const enoughMemory = enoughHostRAM && capacity >= model.minMemoryGiB
-    const strongCompute = (cpuThreadsKnown && cpuThreads >= SUITABLE_CPU_THREADS)
-      || bestGPUCapacity >= model.idealMemoryGiB
-    const workableCompute = !cpuThreadsKnown
-      || cpuThreads >= MINIMUM_CPU_THREADS
-      || bestGPUCapacity >= model.minMemoryGiB
+    const workingMemory = model.minMemoryGiB + MODEL_RUNTIME_MEMORY_GIB
+    const cpuMemoryMargin = availableRam - workingMemory
+    const cpuSpeedRatio = cpuKnown ? threads / model.cpuThreads : 0
+    const cpuRamHeadroom = Math.max(0, cpuMemoryMargin) / ram
+    const ramScore = Math.min(1, cpuRamHeadroom / 0.4)
+    const cpuScore = Math.min(1, cpuSpeedRatio)
+    const cpuOnlyScore = (ramScore * SCORE_WEIGHTS.cpuOnlyRam + cpuScore * SCORE_WEIGHTS.cpuOnlyCpu) * 100
 
-    if (enoughMemory && capacity >= model.idealMemoryGiB && strongCompute) fit = 'ideal'
-    else if (enoughMemory && workableCompute) fit = 'borderline'
-    return { ...model, fit }
+    // Keep an OS/app reserve in system RAM. Any model memory beyond VRAM is
+    // treated as CPU-offloaded memory, which can run but is usually slower.
+    const gpuMemoryNeed = workingMemory + GPU_RUNTIME_MEMORY_GIB
+    const gpuOffload = gpuMemory > 0 ? Math.min(1, gpuMemory / gpuMemoryNeed) : 0
+    const hybridMemoryNeed = workingMemory - Math.min(gpuMemory, gpuMemoryNeed)
+    const gpuMemoryMargin = availableRam - Math.max(1.5, hybridMemoryNeed)
+    const gpuRamHeadroom = Math.max(0, gpuMemoryMargin) / ram
+    const gpuRamScore = Math.min(1, gpuRamHeadroom / 0.25)
+    const gpuScore = gpuMemory > 0 && gpuMemoryMargin >= 0
+      ? (gpuRamScore * SCORE_WEIGHTS.ram + gpuOffload * SCORE_WEIGHTS.gpu + cpuScore * SCORE_WEIGHTS.cpu) * 100
+      : 0
+    const score = Math.max(cpuMemoryMargin >= 0 ? cpuOnlyScore : 0, gpuScore)
+    const fit = score >= SUITABILITY_SCORE.ideal ? 'ideal'
+      : score >= SUITABILITY_SCORE.borderline ? 'borderline' : 'insufficient'
+    const coverage = score / SUITABILITY_SCORE.ideal
+
+    return {
+      ...model,
+      fit,
+      coverage,
+      cpu: !cpuKnown ? 'unknown' : cpuSpeedRatio >= 1 ? 'enough' : cpuSpeedRatio >= 0.6 ? 'tight' : 'low',
+      gpu: gpuMemory >= gpuMemoryNeed + 1 ? 'enough'
+        : gpuOffload >= 0.7 ? 'tight'
+        : gpuMemory > 0 ? 'low'
+        : acceleratedGPUs.length > 0 ? 'shared'
+        : hardware.accelerated_gpus == null ? 'unverified' : 'noAcceleration',
+      ram: availableRam >= workingMemory + 2 ? 'enough'
+        : availableRam >= workingMemory ? 'tight' : 'low',
+    }
   })
-}
-
-function getRecommendedModel(hardware) {
-  const fits = getModelFits(hardware).filter(model => model.fit !== 'insufficient')
-  const ideal = fits.filter(model => model.fit === 'ideal')
-  return [...(ideal.length ? ideal : fits)].sort((a, b) => b.rank - a.rank)[0] ?? null
 }
 
 function SettingsPreference({ label, children, className = '' }) {
@@ -179,24 +216,6 @@ function LanguageSelect({ label, value, options, onChange }) {
   )
 }
 
-function SegmentedControl({ label, value, options, onChange }) {
-  return (
-    <div className="settings-segmented" role="group" aria-label={label} style={{ '--option-count': options.length }}>
-      {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          className={value === option.value ? 'active' : ''}
-          aria-pressed={value === option.value}
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 function CaptureIntervalControl({ label, value, onChange, syncState, t }) {
   const [min, max] = settingRanges.captureIntervalSeconds
   const displayValue = value === 0
@@ -219,10 +238,7 @@ function CaptureIntervalControl({ label, value, onChange, syncState, t }) {
         />
         <output className="settings-capture-value">{displayValue}</output>
       </div>
-      <span className="settings-range-labels">
-        <span>0</span>
-        <span>{t('pages.settings.captureSeconds', { count: max })}</span>
-      </span>
+
       {value === 0 && <p className="settings-help">{t('pages.settings.captureMaxSpeedHint')}</p>}
       {syncState === 'error' && (
         <p className="settings-inline-error" role="status">{t('pages.settings.captureSyncError')}</p>
@@ -231,16 +247,87 @@ function CaptureIntervalControl({ label, value, onChange, syncState, t }) {
   )
 }
 
-function HardwareSummary({ hardware, checkedAt, scanState, scanMessage, onScan, locale, t }) {
-  const lastCheck = checkedAt
-    ? new Date(checkedAt).toLocaleString(locale)
-    : t('pages.settings.hardware.neverChecked')
-  const nvidiaGPUs = Array.isArray(hardware?.nvidia_gpus)
-    ? hardware.nvidia_gpus.filter(gpu => gpu && typeof gpu === 'object')
-    : []
+function modelFitText(model, t) {
+  return t(`pages.settings.hardware.fit.${model.fit}`)
+}
+
+function modelFitDetails(model, t) {
+  return ['cpu', 'gpu', 'ram'].map(part =>
+    t(`pages.settings.hardware.fitReason.${part}.${model[part]}`)
+  ).join(' · ')
+}
+
+function ModelSuitability({ models, t }) {
+  const [openModel, setOpenModel] = useState(null)
+  const trackRef = useRef(null)
+  const positions = new Map()
+  const zones = [
+    { fit: 'insufficient', left: 3, right: 30, low: 0.5, high: 1 },
+    { fit: 'borderline', left: 36, right: 64, low: 1, high: 1.2 },
+    { fit: 'ideal', left: 70, right: 97, low: 1, high: 2 },
+  ]
+  for (const { fit, left, right, low, high } of zones) {
+    const peers = models.filter(model => model.fit === fit)
+      .sort((a, b) => a.coverage - b.coverage || b.rank - a.rank)
+    let previous = left - 7
+    for (const [index, model] of peers.entries()) {
+      const progress = Math.max(0, Math.min(1, (model.coverage - low) / (high - low)))
+      const roomForPeers = 7 * (peers.length - index - 1)
+      const position = Math.min(right - roomForPeers, Math.max(previous + 7, left + progress * (right - left)))
+      positions.set(model.value, position)
+      previous = position
+    }
+  }
+
+  useEffect(() => {
+    if (openModel === null) return
+
+    const dismissOutside = event => {
+      if (!trackRef.current?.contains(event.target) || !event.target.closest('.settings-suitability-marker')) {
+        setOpenModel(null)
+      }
+    }
+
+    document.addEventListener('pointerdown', dismissOutside)
+    return () => document.removeEventListener('pointerdown', dismissOutside)
+  }, [openModel])
+
+  return (
+    <section className="settings-suitability" aria-label={t('pages.settings.hardware.suitability')}>
+      <strong>{t('pages.settings.hardware.suitability')}</strong>
+      <div className="settings-suitability-track" ref={trackRef}>
+        {models.map(model => (
+          <button key={model.value} type="button" className={`settings-suitability-marker is-${model.fit}`}
+            aria-expanded={openModel === model.value}
+            aria-label={`${modelDisplayName(model, t)} · ${modelFitText(model, t)}. ${modelFitDetails(model, t)}`}
+            onClick={() => setOpenModel(current => current === model.value ? null : model.value)}
+            onKeyDown={event => { if (event.key === 'Escape') setOpenModel(null) }}
+            style={{ '--fit-position': `${positions.get(model.value)}cqw` }}>
+            <span className="settings-suitability-tooltip" aria-hidden="true">
+              <span className="settings-suitability-tooltip-heading">
+                <strong>{modelDisplayName(model, t)}</strong>
+                <span className={`settings-fit-badge is-${model.fit}`}>{modelFitText(model, t)}</span>
+              </span>
+              <span className="settings-suitability-reasons">
+                {['cpu', 'gpu', 'ram'].map(part => (
+                  <span key={part}>{t(`pages.settings.hardware.fitReason.${part}.${model[part]}`)}</span>
+                ))}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+function HardwareSummary({ hardware, scanState, scanMessage, onScan, t }) {
+  const suitability = getModelFits(hardware)
+  const detectedGPUs = hardware?.accelerated_gpus?.length
+    ? hardware.accelerated_gpus : (hardware?.nvidia_gpus ?? [])
   const graphicsCards = Array.isArray(hardware?.gpus) ? hardware.gpus : []
-  const nvidiaGpu = [...nvidiaGPUs].sort((a, b) => Number(b.total_vram_gib) - Number(a.total_vram_gib))[0]
-  const gpuName = nvidiaGpu?.name ?? graphicsCards[0]
+  const gpu = [...detectedGPUs].sort((a, b) => Number(b.total_vram_gib) - Number(a.total_vram_gib))[0]
+  const gpuName = gpu?.name ?? graphicsCards[0]
   const cpuSummary = hardware?.cpu
     ? [
         hardware.cpu,
@@ -274,7 +361,12 @@ function HardwareSummary({ hardware, checkedAt, scanState, scanMessage, onScan, 
             {t(`pages.settings.hardware.${hardware ? 'staleData' : 'error'}`)}
           </div>
         )}
-        {hardware ? (
+        {scanState === 'scanning' ? (
+          <div className="settings-hardware-progress" role="status">
+            <span className="settings-scan-spinner" aria-hidden="true" />
+            {t('pages.settings.hardware.checkingComponents')}
+          </div>
+        ) : hardware ? (
           <>
           <dl className="settings-hardware-facts">
             <div>
@@ -291,19 +383,19 @@ function HardwareSummary({ hardware, checkedAt, scanState, scanMessage, onScan, 
               <dt>{t('pages.settings.hardware.cpu')}</dt>
               <dd>{cpuSummary}</dd>
             </div>
-            {nvidiaGpu && (
+            {gpu?.total_vram_gib > 0 && (
               <div>
                 <dt>{t('pages.settings.hardware.totalVram')}</dt>
-                <dd>{nvidiaGpu.total_vram_gib} {t('pages.settings.gib')}</dd>
+                <dd>{gpu.total_vram_gib} {t('pages.settings.gib')}</dd>
               </div>
             )}
           </dl>
-          <p className="settings-help">{t('pages.settings.hardware.estimateNote')}</p>
-          <p className="settings-help">{t('pages.settings.hardware.lastChecked', { date: lastCheck })}</p>
+          {suitability.length > 0 && <ModelSuitability models={suitability} t={t} />}
           </>
         ) : scanState !== 'error' && scanState !== 'scanning' ? (
           <div className="settings-hardware-state">{t('pages.settings.hardware.notChecked')}</div>
         ) : null}
+        {scanMessage && scanState !== 'error' && <p className="settings-scan-message" role="status">{scanMessage}</p>}
         {scanState !== 'error' && (
           <button
             type="button"
@@ -314,7 +406,6 @@ function HardwareSummary({ hardware, checkedAt, scanState, scanMessage, onScan, 
             {t(`pages.settings.hardware.${scanState === 'scanning' ? 'scanning' : 'chooseButton'}`)}
           </button>
         )}
-        {scanMessage && <p className="settings-scan-message" role="status">{scanMessage}</p>}
       </div>
     </details>
     {scanState === 'error' && (
@@ -326,10 +417,12 @@ function HardwareSummary({ hardware, checkedAt, scanState, scanMessage, onScan, 
   )
 }
 
-function LocalModelPicker({ value, hardware, checkedAt, scanState, onChange, onScan, scanMessage, locale, t }) {
+function LocalModelPicker({ value, installedModels, inventoryError, modelJobs, modelProgress, pendingModel, onModelAction, hardware, scanState, onChange, onScan, scanMessage, locale, t }) {
   const modelButtonRefs = useRef({})
   const fits = getModelFits(hardware)
-  const selectableModels = localLlmModels
+  const models = localLlmModels
+  const isAvailable = model => installedModels?.includes(model.value) ?? false
+  const selectableModels = models.filter(isAvailable)
   const tabStopModel = selectableModels.find(model => model.value === value) ?? selectableModels[0]
 
   const handleModelKeyDown = event => {
@@ -355,10 +448,6 @@ function LocalModelPicker({ value, hardware, checkedAt, scanState, onChange, onS
     <div className="settings-model-picker">
       <div className="settings-model-heading">
         <h2>{t('pages.settings.localModel')}</h2>
-        <p className="settings-runtime-note">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" /><path d="M10 9.2v4.3m0-7.1h.01" /></svg>
-          <span>{t('pages.settings.hardware.integrationNote')}</span>
-        </p>
       </div>
       <div
         className="settings-model-list"
@@ -366,55 +455,237 @@ function LocalModelPicker({ value, hardware, checkedAt, scanState, onChange, onS
         aria-label={t('pages.settings.localModel')}
         onKeyDown={handleModelKeyDown}
       >
-        {localLlmModels.map(model => {
+        {installedModels === null ? (
+          <p className="settings-model-placeholder" role="status">{t(`pages.settings.hardware.${inventoryError ? 'inventoryUnavailable' : 'scanning'}`)}</p>
+        ) : models.map(model => {
           const modelFit = fits.find(item => item.value === model.value)
           const status = modelFit?.fit ?? 'unchecked'
+          const available = isAvailable(model)
+          const inventoryKnown = installedModels !== null
+          const installed = inventoryKnown && available
+          const missing = inventoryKnown && !available
+          const progress = modelProgress[model.value]
+          const availability = !inventoryKnown ? t('pages.settings.modelFiles.checking')
+            : modelJobs[model.value] === 'checking' ? t('pages.settings.modelFiles.checking')
+            : modelJobs[model.value] === 'downloading' ? t('pages.settings.modelFiles.downloading')
+            : modelJobs[model.value] === 'cancelling' ? t('pages.settings.modelFiles.cancelling')
+            : installed && modelFit ? modelFitText(modelFit, t)
+            : missing ? t('pages.settings.hardware.notInstalled')
+            : t('pages.settings.hardware.fit.unchecked')
           return (
-            <button
-              key={model.value}
-              type="button"
-              className={`settings-model-card ${value === model.value ? 'is-selected' : ''} is-${status}`}
-              role="radio"
-              aria-checked={value === model.value}
-              tabIndex={tabStopModel?.value === model.value ? 0 : -1}
-              ref={node => { modelButtonRefs.current[model.value] = node }}
-              onClick={() => onChange(model.value)}
-            >
-              <span className="settings-radio-mark" aria-hidden="true" />
-              <span className="settings-model-name">
-                <strong>{model.label} <span className="settings-model-size">{model.size}</span></strong>
-              </span>
-              <span className={`settings-fit-badge is-${status}`}>
-                {t(`pages.settings.hardware.fit.${status}`)}
-              </span>
-            </button>
+            <div className="settings-model-row" key={model.value}>
+              <button
+                type="button"
+                className={`settings-model-card ${value === model.value ? 'is-selected' : ''} ${installed ? 'is-installed' : ''} ${missing ? 'is-missing' : ''} ${!inventoryKnown ? 'is-loading' : ''}`}
+                role="radio"
+                aria-checked={value === model.value}
+                disabled={!available}
+                tabIndex={tabStopModel?.value === model.value ? 0 : -1}
+                ref={node => { modelButtonRefs.current[model.value] = node }}
+                onClick={() => onChange(model.value)}
+              >
+                <span className="settings-radio-mark" aria-hidden="true" />
+                <span className="settings-model-name">
+                  <strong>{modelDisplayName(model, t)}{model.size && <> <span className="settings-model-size">{model.size}</span></>}</strong>
+                </span>
+                <span className="settings-model-status">
+                  <span className={`settings-model-availability ${installed ? `settings-fit-badge is-${status}` : ''}`}>
+                    {availability}
+                  </span>
+                </span>
+              </button>
+              {modelJobs[model.value] === 'checking' ? (
+                <button type="button" className="settings-model-action is-download" disabled>{t('pages.settings.modelFiles.checking')}</button>
+              ) : modelJobs[model.value] === 'downloading' ? (
+                <button type="button" className="settings-model-action is-download is-progress" disabled={pendingModel === model.value} onClick={() => onModelAction(model, 'cancel')}
+                  aria-label={t('pages.settings.modelFiles.cancelDownload')}
+                  style={{ '--download-progress': (progress ?? 0) / 100 }}>
+                  <span>{t('pages.settings.modelFiles.cancelProgress', { progress: progress == null ? '' : ` · ${Math.floor(progress)}%` })}</span>
+                </button>
+              ) : modelJobs[model.value] === 'cancelling' ? (
+                <button type="button" className="settings-model-action is-delete" disabled>{t('pages.settings.modelFiles.cancelling')}</button>
+              ) : (installed || missing) && (
+                <button type="button" className={installed ? 'settings-model-action is-delete' : 'settings-model-action is-download'}
+                  disabled={scanState === 'scanning' || pendingModel === model.value}
+                  onClick={() => onModelAction(model, installed ? 'delete' : 'download')}
+                >
+                  {t(`pages.settings.modelFiles.${installed ? 'delete' : 'download'}`)}
+                </button>
+              )}
+            </div>
           )
         })}
       </div>
       <HardwareSummary
         hardware={hardware}
-        checkedAt={checkedAt}
         scanState={scanState}
         scanMessage={scanMessage}
         onScan={onScan}
-        locale={locale}
         t={t}
       />
     </div>
   )
 }
 
+function ModelActionConfirmDialog({ model, action, onClose, onConfirm, t }) {
+  const dialogRef = useRef(null)
+  const [space, setSpace] = useState(null)
+  const delay = action === 'delete' ? 3000 : 0
+  const [ready, setReady] = useState(delay === 0)
+  const modelName = modelDisplayName(model, t)
+  const technicalName = model.label
+  const actionKey = action === 'delete' ? 'delete' : 'install'
+  const confirmationName = model.tier
+    ? t(`pages.settings.hardware.modelTiers.${model.tier}Accusative`)
+    : modelName
+
+  useEffect(() => {
+    const previousFocus = document.activeElement
+    const dialog = dialogRef.current
+    dialog.showModal()
+    const timer = delay > 0 ? window.setTimeout(() => setReady(true), delay) : null
+    return () => {
+      if (timer !== null) window.clearTimeout(timer)
+      dialog.close()
+      previousFocus?.focus?.()
+    }
+  }, [delay])
+
+  useEffect(() => {
+    if (action !== 'download') return
+    let active = true
+    fetch('/api/llm/models', { cache: 'no-store' }).then(response => response.json()).then(data => {
+      if (active) setSpace(Number.isFinite(data.free_bytes) && Number.isFinite(data.required_bytes?.[model.value])
+        ? { free: data.free_bytes, required: data.required_bytes[model.value], drive: data.storage_drive }
+        : {})
+    }).catch(() => { if (active) setSpace({}) })
+    return () => { active = false }
+  }, [action, model.value])
+
+  const missingBytes = action === 'download' && space && Number.isFinite(space.free) && Number.isFinite(space.required)
+    ? Math.max(0, space.required - space.free) : null
+  const spaceReady = missingBytes == null || missingBytes === 0
+  const freeGiB = space?.free == null ? null : (space.free / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 })
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="settings-model-confirm"
+      aria-labelledby="model-confirm-title"
+      aria-describedby="model-confirm-description"
+      onCancel={event => { event.preventDefault(); onClose() }}
+      onClick={event => { if (event.target === event.currentTarget) onClose() }}
+    >
+      <h2 id="model-confirm-title">{t(`pages.settings.modelFiles.${actionKey}Title`, { model: confirmationName })}</h2>
+      <p id="model-confirm-description">{action === 'download' && space?.drive
+        ? t('pages.settings.modelFiles.installDrive', { drive: space.drive, amount: freeGiB })
+        : t(`pages.settings.modelFiles.${actionKey}Description`, { model: modelName, technicalName })}</p>
+      {action === 'download' && missingBytes > 0 && <p role="alert">{t('pages.settings.modelFiles.freeSpace', { amount: (missingBytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) })}</p>}
+      <footer>
+        <button type="button" className={`settings-model-confirm-action is-${action}`} disabled={!ready || !spaceReady} onClick={onConfirm}
+          style={{ '--delete-delay': `${delay}ms` }}>
+          <span>{action === 'download' && space && !spaceReady ? t('pages.settings.modelFiles.unavailable') : t(`pages.settings.modelFiles.${action}`)}</span>
+        </button>
+        <button type="button" className="settings-model-confirm-cancel" onClick={onClose} autoFocus>
+          {t('pages.settings.modelFiles.keep')}
+        </button>
+      </footer>
+    </dialog>
+  )
+}
+
 function Settings() {
   const { t, i18n } = useTranslation()
   const [settings, setSettings] = useState(() => readSettings())
+  const [cachedModels] = useState(readModelCache)
+  const [installedModels, setInstalledModels] = useState(() => cachedModels?.filter(model => model.available).map(model => model.id) ?? null)
+  const [inventoryError, setInventoryError] = useState(false)
+  const [modelJobs, setModelJobs] = useState({})
+  const [modelProgress, setModelProgress] = useState({})
+  const [modelRevision, setModelRevision] = useState(0)
+  const [pendingModel, setPendingModel] = useState(null)
+  const [modelActionError, setModelActionError] = useState(false)
+  const [modelActionConfirmation, setModelActionConfirmation] = useState(null)
   const [cachedHardware] = useState(readHardwareCache)
   const [hardware, setHardware] = useState(() => cachedHardware?.data ?? null)
-  const [hardwareCheckedAt, setHardwareCheckedAt] = useState(() => cachedHardware?.checkedAt ?? null)
-  const [scanState, setScanState] = useState('scanning')
+  const [scanState, setScanState] = useState(() => cachedHardware?.data ? 'ready' : 'scanning')
   const [scanMessage, setScanMessage] = useState('')
   const [captureSyncState, setCaptureSyncState] = useState('ready')
   const captureSyncRevision = useRef(0)
   const currentLanguage = i18n.language
+
+  useEffect(() => {
+    let cancelled = false
+    let timer
+    fetch('/api/llm/models', { cache: 'no-store' })
+      .then(response => {
+        if (!response.ok) throw new Error('Local model service unavailable')
+        return response.json()
+      })
+      .then(inventory => {
+        if (cancelled) return
+        setInventoryError(false)
+        if (Array.isArray(inventory.models)) writeModelCache(inventory.models)
+        const available = Array.isArray(inventory.models)
+          ? inventory.models.filter(model => model?.available).map(model => model.id)
+          : []
+        const jobs = Object.fromEntries((inventory.models ?? []).map(model => [model.id, model.job]))
+        setModelProgress(Object.fromEntries((inventory.models ?? []).map(model => [model.id, model.progress])))
+        setModelJobs(jobs)
+        if (Object.values(jobs).some(job => job === 'downloading' || job === 'cancelling')) {
+          timer = window.setTimeout(() => setModelRevision(current => current + 1), 1500)
+        }
+        setInstalledModels(available)
+        const preferred = preferredInstalledModel(inventory, available)
+        if (!preferred) return
+        setSettings(current => {
+          if (available.includes(current.localLlmModel)) return current
+          const next = { ...current, localLlmModel: preferred }
+          writeSettings(next)
+          return next
+        })
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setInventoryError(true)
+          setInstalledModels(null)
+        }
+      })
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [modelRevision])
+
+  const manageModel = async (model, action) => {
+    setModelActionError(false)
+    setPendingModel(model.value)
+    if (action === 'download') {
+      setModelJobs(current => ({ ...current, [model.value]: 'checking' }))
+    }
+    try {
+      const response = await fetch('/api/llm/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: model.value, action })
+      })
+      if (!response.ok) {
+        if (action === 'download') {
+          setModelJobs(current => ({ ...current, [model.value]: null }))
+        }
+        setModelActionError(response.status === 507
+          ? 'noSpace'
+          : response.status === 503 ? 'connection' : 'error')
+        return
+      }
+      setModelJobs(current => ({ ...current, [model.value]: action === 'download' ? 'downloading' : null }))
+      setModelRevision(current => current + 1)
+    } catch {
+      if (action === 'download') {
+        setModelJobs(current => ({ ...current, [model.value]: null }))
+      }
+      setModelActionError('error')
+    } finally {
+      setPendingModel(null)
+    }
+  }
 
   const applyCaptureInterval = useCallback(intervalSeconds => {
     const revision = ++captureSyncRevision.current
@@ -445,34 +716,39 @@ function Settings() {
     setScanMessage('')
 
     try {
-      const { data, checkedAt } = await requestHardwareSnapshot(true)
+      const { data } = await requestHardwareSnapshot(true)
       setHardware(data)
-      setHardwareCheckedAt(checkedAt)
-      setScanState('ready')
-
-      const bestModel = getRecommendedModel(data)
-      if (applyRecommendation && bestModel) {
-        commitSettings({ localLlmModel: bestModel.value })
-        setScanMessage(t('pages.settings.hardware.applied', { model: bestModel.label }))
-      } else if (applyRecommendation) {
-        setScanMessage(t('pages.settings.hardware.noModelFitsHint'))
+      if (applyRecommendation) {
+        const candidates = getModelFits(data).filter(model =>
+          installedModels?.includes(model.value) && model.fit !== 'insufficient'
+        )
+        const bestModel = candidates.find(model => model.fit === 'ideal') ?? candidates[0]
+        if (bestModel) {
+          commitSettings({ localLlmModel: bestModel.value })
+          setScanMessage(t('pages.settings.hardware.applied', { model: modelDisplayName(bestModel, t) }))
+        } else {
+          const hasLocalModel = localLlmModels.some(model => installedModels?.includes(model.value))
+          setScanMessage(t(`pages.settings.hardware.${installedModels === null
+            ? 'inventoryUnavailable' : hasLocalModel ? 'noModelFitsHint' : 'noModelInstalled'}`))
+        }
       } else {
         setScanMessage(t('pages.settings.hardware.scanComplete'))
       }
+      setScanState('ready')
     } catch {
       setScanState('error')
       setScanMessage(t('pages.settings.hardware.error'))
     }
-  }, [commitSettings, t])
+  }, [commitSettings, installedModels, t])
 
   useEffect(() => {
+    if (cachedHardware?.data) return
     let cancelled = false
     const loadHardware = async () => {
       try {
-        const { data, checkedAt } = await requestHardwareSnapshot()
+        const { data } = await requestHardwareSnapshot()
         if (cancelled) return
         setHardware(data)
-        setHardwareCheckedAt(checkedAt)
         setScanState(hardwareSnapshotError ? 'error' : 'ready')
       } catch {
         if (!cancelled) setScanState('error')
@@ -481,14 +757,13 @@ function Settings() {
 
     loadHardware()
     return () => { cancelled = true }
-  }, [])
+  }, [cachedHardware])
 
   return (
     <div className="pages settings-page">
       <div className="settings-layout">
         <header className="settings-hero">
           <h1>{t('pages.settings.title')}</h1>
-          <p>{t('pages.settings.subtitle')}</p>
         </header>
 
         <div className="settings-workspace">
@@ -502,15 +777,12 @@ function Settings() {
                 onChange={language => i18n.changeLanguage(language)}
               />
             </SettingsPreference>
-            <SettingsPreference label={t('pages.settings.translationMode')}>
-              <SegmentedControl
-                label={t('pages.settings.translationMode')}
-                value={settings.translationMode}
-                options={[
-                  { value: 'translator', label: t('pages.settings.translationModes.translator') },
-                  { value: 'llm', label: t('pages.settings.translationModes.llm') }
-                ]}
-                onChange={translationMode => commitSettings({ translationMode })}
+            <SettingsPreference label={t('pages.settings.targetLanguage')}>
+              <LanguageSelect
+                label={t('pages.settings.targetLanguage')}
+                value={settings.targetLanguage}
+                options={interfaceLanguages}
+                onChange={targetLanguage => commitSettings({ targetLanguage })}
               />
             </SettingsPreference>
             <SettingsPreference label={t('pages.settings.captureInterval')} className="is-interval">
@@ -526,8 +798,16 @@ function Settings() {
           <section className="settings-group settings-processing" aria-label={t('pages.settings.localModel')}>
             <LocalModelPicker
               value={settings.localLlmModel}
+              installedModels={installedModels}
+              inventoryError={inventoryError}
+              modelJobs={modelJobs}
+              modelProgress={modelProgress}
+              pendingModel={pendingModel}
+                onModelAction={(model, action) => {
+                  if (action === 'cancel') manageModel(model, action)
+                  else setModelActionConfirmation({ model, action })
+                }}
               hardware={hardware}
-              checkedAt={hardwareCheckedAt}
               scanState={scanState}
               onChange={localLlmModel => commitSettings({ localLlmModel })}
               onScan={scanHardware}
@@ -535,9 +815,25 @@ function Settings() {
               locale={currentLanguage}
               t={t}
             />
+            {(modelActionError || Object.values(modelJobs).includes('failed')) && (
+              <p className="settings-inline-error" role="status">{t(`pages.settings.modelFiles.${modelActionError || 'downloadFailed'}`)}</p>
+            )}
           </section>
         </div>
       </div>
+      {modelActionConfirmation && (
+        <ModelActionConfirmDialog
+          model={modelActionConfirmation.model}
+          action={modelActionConfirmation.action}
+          onClose={() => setModelActionConfirmation(null)}
+          onConfirm={() => {
+            const { model, action } = modelActionConfirmation
+            setModelActionConfirmation(null)
+            manageModel(model, action)
+          }}
+          t={t}
+        />
+      )}
     </div>
   )
 }
