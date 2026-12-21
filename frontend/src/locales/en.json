@@ -213,6 +213,7 @@
         "scanning": "Checking…",
         "checkingComponents": "Checking graphics, processor, and memory…",
         "inventoryUnavailable": "Could not read the installed models.",
+        "inventoryStale": "Showing the saved list. Could not refresh it.",
         "fitReason": {
           "cpu": {"enough": "CPU: enough", "tight": "CPU: near limit", "low": "CPU: too few cores or threads", "unknown": "CPU: unknown"},
           "gpu": {"enough": "GPU: enough VRAM", "tight": "GPU: limited VRAM headroom", "low": "GPU: low VRAM", "shared": "GPU: shared memory", "unverified": "GPU: acceleration unverified", "noAcceleration": "GPU: no acceleration"},

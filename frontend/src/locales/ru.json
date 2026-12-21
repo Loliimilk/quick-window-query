@@ -213,6 +213,7 @@
         "scanning": "Проверка…",
         "checkingComponents": "Проверяем видеокарту, процессор и память…",
         "inventoryUnavailable": "Не удалось получить список установленных моделей.",
+        "inventoryStale": "Показан сохранённый список. Не удалось обновить его.",
         "fitReason": {
           "cpu": {"enough": "CPU: хватает", "tight": "CPU: без запаса", "low": "CPU: мало ядер или потоков", "unknown": "CPU: не определён"},
           "gpu": {"enough": "GPU: хватает видеопамяти", "tight": "GPU: мало запаса VRAM", "low": "GPU: мало видеопамяти", "shared": "GPU: ускорение без выделенной VRAM", "unverified": "GPU: ускорение не проверено", "noAcceleration": "GPU: без ускорения"},

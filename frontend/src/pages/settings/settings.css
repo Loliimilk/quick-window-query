@@ -93,6 +93,7 @@
   align-items: center;
 }
 .settings-model-placeholder { padding: 18px 0; color: var(--settings-muted); font-size: 13px; }
+.settings-model-placeholder.is-stale { padding: 0 0 8px; }
 .settings-model-card:enabled:hover .settings-model-name,
 .settings-model-card.is-selected:enabled .settings-model-name { color: #d3c3ff; }
 .settings-model-card {

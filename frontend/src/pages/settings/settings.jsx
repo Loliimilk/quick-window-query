@@ -457,7 +457,9 @@ function LocalModelPicker({ value, installedModels, inventoryError, modelJobs, m
       >
         {installedModels === null ? (
           <p className="settings-model-placeholder" role="status">{t(`pages.settings.hardware.${inventoryError ? 'inventoryUnavailable' : 'scanning'}`)}</p>
-        ) : models.map(model => {
+        ) : <>
+        {inventoryError && <p className="settings-model-placeholder is-stale" role="status">{t('pages.settings.hardware.inventoryStale')}</p>}
+        {models.map(model => {
           const modelFit = fits.find(item => item.value === model.value)
           const status = modelFit?.fit ?? 'unchecked'
           const available = isAvailable(model)
@@ -515,6 +517,7 @@ function LocalModelPicker({ value, installedModels, inventoryError, modelJobs, m
             </div>
           )
         })}
+        </>}
       </div>
       <HardwareSummary
         hardware={hardware}
@@ -675,7 +678,6 @@ function Settings() {
       .catch(() => {
         if (!cancelled) {
           setInventoryError(true)
-          setInstalledModels(null)
         }
       })
     return () => { cancelled = true; window.clearTimeout(timer) }
