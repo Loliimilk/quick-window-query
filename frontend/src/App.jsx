@@ -28,8 +28,26 @@ function App() {
 
   useEffect(() => {
     const unsubscribe = subscribeToSettingsStorageStatus(setSettingsStorageStatus)
-    syncCaptureInterval(readSettings().captureIntervalSeconds).catch(() => {})
-    return unsubscribe
+    let cancelled = false
+    let retryTimer
+    let retryDelayMs = 500
+
+    const syncSavedCaptureInterval = async () => {
+      try {
+        await syncCaptureInterval(readSettings().captureIntervalSeconds)
+      } catch {
+        if (cancelled) return
+        retryTimer = window.setTimeout(syncSavedCaptureInterval, retryDelayMs)
+        retryDelayMs = Math.min(retryDelayMs * 2, 10000)
+      }
+    }
+
+    syncSavedCaptureInterval()
+    return () => {
+      cancelled = true
+      window.clearTimeout(retryTimer)
+      unsubscribe()
+    }
   }, [])
 
   const {
