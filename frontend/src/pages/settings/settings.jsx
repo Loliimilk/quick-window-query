@@ -63,7 +63,7 @@ function requestHardwareSnapshot(force = false) {
   })
 }
 
-const interfaceLanguageOptions = [
+const targetLanguageOptions = [
   { value: 'ar', label: 'العربية' },
   { value: 'zh', label: '中文' },
   { value: 'en', label: 'English' },
@@ -83,7 +83,8 @@ const interfaceLanguageOptions = [
   { value: 'vi', label: 'Tiếng Việt' }
 ]
 
-const interfaceLanguages = [...interfaceLanguageOptions].sort((a, b) =>
+const interfaceLanguages = targetLanguageOptions.filter(({ value }) => value === 'en' || value === 'ru')
+const targetLanguages = [...targetLanguageOptions].sort((a, b) =>
   a.label.localeCompare(b.label, 'en', { sensitivity: 'base' })
 )
 
@@ -810,7 +811,7 @@ function Settings() {
               <LanguageSelect
                 label={t('pages.settings.targetLanguage')}
                 value={settings.targetLanguage}
-                options={interfaceLanguages}
+                options={targetLanguages}
                 onChange={targetLanguage => commitSettings({ targetLanguage })}
               />
             </SettingsPreference>

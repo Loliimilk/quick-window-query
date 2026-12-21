@@ -5,23 +5,8 @@ import en from './locales/en.json'
 import ru from './locales/ru.json'
 
 const supportedLanguages = [
-  'ru',
   'en',
-  'ja',
-  'ko',
-  'zh',
-  'es',
-  'fr',
-  'de',
-  'it',
-  'pt',
-  'pl',
-  'uk',
-  'tr',
-  'ar',
-  'hi',
-  'id',
-  'vi'
+  'ru'
 ]
 
 function readSavedLanguage() {
