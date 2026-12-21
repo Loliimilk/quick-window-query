@@ -529,7 +529,8 @@ function LocalModelPicker({ value, installedModels, inventoryError, modelJobs, m
 
 function ModelActionConfirmDialog({ model, action, onClose, onConfirm, t }) {
   const dialogRef = useRef(null)
-  const [space, setSpace] = useState(null)
+  const [spaceCheck, setSpaceCheck] = useState({ status: 'checking' })
+  const [spaceCheckAttempt, setSpaceCheckAttempt] = useState(0)
   const delay = action === 'delete' ? 3000 : 0
   const [ready, setReady] = useState(delay === 0)
   const modelName = modelDisplayName(model, t)
@@ -554,18 +555,36 @@ function ModelActionConfirmDialog({ model, action, onClose, onConfirm, t }) {
   useEffect(() => {
     if (action !== 'download') return
     let active = true
-    fetch('/api/llm/models', { cache: 'no-store' }).then(response => response.json()).then(data => {
-      if (active) setSpace(Number.isFinite(data.free_bytes) && Number.isFinite(data.required_bytes?.[model.value])
-        ? { free: data.free_bytes, required: data.required_bytes[model.value], drive: data.storage_drive }
-        : {})
-    }).catch(() => { if (active) setSpace({}) })
+    fetch('/api/llm/models', { cache: 'no-store', signal: AbortSignal.timeout(6000) }).then(response => {
+      if (!response.ok) throw new Error('Disk space check failed')
+      return response.json()
+    }).then(data => {
+      const free = data?.free_bytes
+      const required = data?.required_bytes?.[model.value]
+      if (!Number.isSafeInteger(free) || free < 0 || !Number.isSafeInteger(required) || required <= 0) {
+        throw new Error('Invalid disk space data')
+      }
+      if (active) {
+        setSpaceCheck({ status: 'checked', free, required, drive: data.storage_drive })
+      }
+    }).catch(() => {
+      if (active) setSpaceCheck({ status: 'error' })
+    })
     return () => { active = false }
-  }, [action, model.value])
+  }, [action, model.value, spaceCheckAttempt])
 
-  const missingBytes = action === 'download' && space && Number.isFinite(space.free) && Number.isFinite(space.required)
-    ? Math.max(0, space.required - space.free) : null
-  const spaceReady = missingBytes == null || missingBytes === 0
-  const freeGiB = space?.free == null ? null : (space.free / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 })
+  const isDownload = action === 'download'
+  const spaceChecked = spaceCheck.status === 'checked'
+  const missingBytes = spaceChecked ? Math.max(0, spaceCheck.required - spaceCheck.free) : 0
+  const spaceReady = !isDownload || (spaceChecked && missingBytes === 0)
+  const freeGiB = spaceChecked
+    ? (spaceCheck.free / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 })
+    : null
+
+  const retrySpaceCheck = () => {
+    setSpaceCheck({ status: 'checking' })
+    setSpaceCheckAttempt(attempt => attempt + 1)
+  }
 
   return (
     <dialog
@@ -577,15 +596,23 @@ function ModelActionConfirmDialog({ model, action, onClose, onConfirm, t }) {
       onClick={event => { if (event.target === event.currentTarget) onClose() }}
     >
       <h2 id="model-confirm-title">{t(`pages.settings.modelFiles.${actionKey}Title`, { model: confirmationName })}</h2>
-      <p id="model-confirm-description">{action === 'download' && space?.drive
-        ? t('pages.settings.modelFiles.installDrive', { drive: space.drive, amount: freeGiB })
+      <p id="model-confirm-description">{isDownload && spaceChecked && spaceCheck.drive
+        ? t('pages.settings.modelFiles.installDrive', { drive: spaceCheck.drive, amount: freeGiB })
         : t(`pages.settings.modelFiles.${actionKey}Description`, { model: modelName, technicalName })}</p>
-      {action === 'download' && missingBytes > 0 && <p role="alert">{t('pages.settings.modelFiles.freeSpace', { amount: (missingBytes / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) })}</p>}
+      {isDownload && spaceCheck.status === 'error' && <p role="alert">{t('pages.settings.modelFiles.spaceUnknown')}</p>}
+      {isDownload && missingBytes > 0 && <p role="alert">{t('pages.settings.modelFiles.freeSpace', { amount: (Math.ceil(missingBytes / 1024 ** 3 * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) })}</p>}
       <footer>
         <button type="button" className={`settings-model-confirm-action is-${action}`} disabled={!ready || !spaceReady} onClick={onConfirm}
           style={{ '--delete-delay': `${delay}ms` }}>
-          <span>{action === 'download' && space && !spaceReady ? t('pages.settings.modelFiles.unavailable') : t(`pages.settings.modelFiles.${action}`)}</span>
+          <span>{t(isDownload && !spaceReady
+            ? `pages.settings.modelFiles.${spaceCheck.status === 'checking' ? 'checking' : 'unavailable'}`
+            : `pages.settings.modelFiles.${action}`)}</span>
         </button>
+        {isDownload && spaceCheck.status === 'error' && (
+          <button type="button" className="settings-model-confirm-cancel" onClick={retrySpaceCheck}>
+            {t('pages.settings.hardware.retry')}
+          </button>
+        )}
         <button type="button" className="settings-model-confirm-cancel" onClick={onClose} autoFocus>
           {t('pages.settings.modelFiles.keep')}
         </button>
