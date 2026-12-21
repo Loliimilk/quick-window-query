@@ -5,6 +5,29 @@
   height: 100dvh;
 }
 
+.settings-storage-alert {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid rgba(231, 173, 100, 0.42);
+  border-radius: 9px;
+  background: rgba(91, 62, 33, 0.42);
+  color: #f0d7b6;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.settings-storage-alert--write {
+  border-color: rgba(232, 133, 129, 0.48);
+  background: rgba(90, 43, 42, 0.48);
+  color: #f3c7c3;
+}
+
+.settings-storage-alert--recovered {
+  border-color: rgba(134, 181, 151, 0.4);
+  background: rgba(44, 75, 57, 0.42);
+  color: #cce5d2;
+}
+
 @media (max-width: 600px) {
   .app {
     display: block;

@@ -186,6 +186,11 @@
     },
     "settings": {
       "title": "Settings",
+      "storage": {
+        "read": "Could not read saved settings. Default values are being used.",
+        "write": "Could not save settings. Changes will last only until QwQ restarts.",
+        "recovered": "Current settings were saved. The previously stored settings could not be read."
+      },
       "subtitle": "Application and processing preferences",
       "generalSection": "General",
       "status": "Local configuration",

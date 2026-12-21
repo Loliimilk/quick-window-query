@@ -1,4 +1,29 @@
 const STORAGE_KEY = 'qwq.settings.v1'
+const STORAGE_STATUS_EVENT = 'qwq-settings-storage-status'
+let settingsStorageStatus = null
+
+function updateSettingsStorageStatus(status) {
+  if (settingsStorageStatus === status) return
+  settingsStorageStatus = status
+  if (typeof window !== 'undefined') {
+    queueMicrotask(() => {
+      if (settingsStorageStatus === status) {
+        window.dispatchEvent(new CustomEvent(STORAGE_STATUS_EVENT, { detail: status }))
+      }
+    })
+  }
+}
+
+export function getSettingsStorageStatus() {
+  return settingsStorageStatus
+}
+
+export function subscribeToSettingsStorageStatus(listener) {
+  if (typeof window === 'undefined') return () => {}
+  const handleStatus = event => listener(event.detail)
+  window.addEventListener(STORAGE_STATUS_EVENT, handleStatus)
+  return () => window.removeEventListener(STORAGE_STATUS_EVENT, handleStatus)
+}
 
 const defaults = {
   targetLanguage: 'ru',
@@ -78,21 +103,38 @@ export function readSettings() {
 
   try {
     const rawSettings = window.localStorage.getItem(STORAGE_KEY)
-    return normalizeSettings(rawSettings ? JSON.parse(rawSettings) : defaults)
+    if (rawSettings === null) {
+      if (settingsStorageStatus !== 'recovered') updateSettingsStorageStatus(null)
+      return defaults
+    }
+    const storedSettings = JSON.parse(rawSettings)
+    if (!storedSettings || typeof storedSettings !== 'object' || Array.isArray(storedSettings)) {
+      throw new Error('Stored settings have an invalid format')
+    }
+    if (settingsStorageStatus !== 'recovered') updateSettingsStorageStatus(null)
+    return normalizeSettings(storedSettings)
   } catch {
+    updateSettingsStorageStatus('read')
     return defaults
   }
 }
 
 export function writeSettings(settings) {
   if (typeof window === 'undefined') {
-    return
+    return false
   }
 
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeSettings(settings)))
+    updateSettingsStorageStatus(
+      settingsStorageStatus === 'read' || settingsStorageStatus === 'recovered'
+        ? 'recovered'
+        : null
+    )
+    return true
   } catch {
-    return
+    updateSettingsStorageStatus('write')
+    return false
   }
 }
 

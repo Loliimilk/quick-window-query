@@ -10,15 +10,26 @@ import NotePage from './pages/note/NotePage.jsx'
 import Settings from './pages/settings/settings.jsx'
 import { useNotes } from './features/notes/useNotes.js'
 import { useTranslation } from 'react-i18next'
-import { readSettings, syncCaptureInterval } from './features/settings/settingsStore.js'
+import {
+  getSettingsStorageStatus,
+  readSettings,
+  subscribeToSettingsStorageStatus,
+  syncCaptureInterval
+} from './features/settings/settingsStore.js'
 
 function App() {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState('logo')
   const [openedNoteId, setOpenedNoteId] = useState(null)
+  const [settingsStorageStatus, setSettingsStorageStatus] = useState(() => {
+    readSettings()
+    return getSettingsStorageStatus()
+  })
 
   useEffect(() => {
+    const unsubscribe = subscribeToSettingsStorageStatus(setSettingsStorageStatus)
     syncCaptureInterval(readSettings().captureIntervalSeconds).catch(() => {})
+    return unsubscribe
   }, [])
 
   const {
@@ -71,6 +82,11 @@ function App() {
     <div className='app'>
       <Sidebar activeTab={activeTab} onChange={changeActiveTab} />
       <main className='content'>
+        {settingsStorageStatus && (
+          <div className={`settings-storage-alert settings-storage-alert--${settingsStorageStatus}`} role="alert">
+            {t(`pages.settings.storage.${settingsStorageStatus}`)}
+          </div>
+        )}
         {readError && <div role="alert" style={{ padding: 16, background: '#382a28', color: '#f2d3cf' }}><span>{t('pages.notes.readError')}</span> <button type="button" onClick={retryRead}>{t('pages.notes.retryRead')}</button></div>}
         {renderPage()}
       </main>
