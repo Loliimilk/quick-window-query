@@ -88,8 +88,6 @@ def list_models():
 def list_offload_devices():
     """Query the loaded GGML backend registry without opening model weights."""
     try:
-        if int(os.getenv("QWQ_LLM_GPU_LAYERS", "0")) == 0:
-            return []
         from llama_cpp import llama_cpp
 
         llama_cpp.llama_backend_init()
