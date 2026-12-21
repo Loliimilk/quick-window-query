@@ -49,6 +49,13 @@ loaded_name = None
 loaded_context = None
 
 
+def unload_model():
+    global loaded_model, loaded_name, loaded_context
+    if loaded_model is not None:
+        loaded_model.close()
+    loaded_model = loaded_name = loaded_context = None
+
+
 class TranslationRequest(BaseModel):
     translation_style: Literal["auto", "academic", "literary", "conversational"] = "auto"
     target_language: str = Field(default="ru", pattern=r"^[a-z]{2,3}$")
@@ -209,8 +216,6 @@ def check_model_download_source(model):
 
 @app.post("/models")
 def manage_model(request: ModelAction):
-    global loaded_model, loaded_name, loaded_context
-
     model = request.model
     destination = MODELS_DIR / MODEL_FILES[model]
     if request.action == "download" and not destination.is_file():
@@ -248,8 +253,7 @@ def manage_model(request: ModelAction):
         try:
             with model_lock:
                 if loaded_name == model and loaded_model is not None:
-                    loaded_model.close()
-                    loaded_model = loaded_name = loaded_context = None
+                    unload_model()
                 destination.unlink(missing_ok=True)
         except OSError as error:
             raise HTTPException(409, "Could not delete the model file.") from error
@@ -278,8 +282,7 @@ def run_local_model(model_name, run, *, context_size=4096):
     with model_lock:
         try:
             if loaded_name != model_name or loaded_context != context_size:
-                loaded_model = None
-                loaded_name = None
+                unload_model()
                 loaded_model = Llama(
                     model_path=str(model_path),
                     n_ctx=context_size,
@@ -295,6 +298,8 @@ def run_local_model(model_name, run, *, context_size=4096):
             raise
         except Exception as error:
             raise HTTPException(status_code=503, detail="Could not run the selected local model.") from error
+        finally:
+            unload_model()
 
 
 def translate_text(text: str, model_name: str, target_language="ru", translation_style="auto"):

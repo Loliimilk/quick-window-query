@@ -9,13 +9,15 @@ import {
 } from '../../features/settings/settingsStore.js'
 import './settings.css'
 
-const HARDWARE_CACHE_KEY = 'qwq.hardware-check.v5'
+const HARDWARE_CACHE_KEY = 'qwq.hardware-check.v6'
 const MODEL_CACHE_KEY = 'qwq.model-inventory.v1'
 const SYSTEM_MEMORY_RESERVE_GIB = 4
 const MODEL_RUNTIME_MEMORY_GIB = 2.5
 const GPU_RUNTIME_MEMORY_GIB = 0.75
 const SCORE_WEIGHTS = { ram: 0.5, gpu: 0.35, cpu: 0.15, cpuOnlyRam: 0.7, cpuOnlyCpu: 0.3 }
 const SUITABILITY_SCORE = { ideal: 80, borderline: 70 }
+const CPU_REFERENCE_CLOCK_MHZ = 3500
+const CPU_SMT_THREAD_WEIGHT = 0.5
 let hardwareSnapshotRequest = null
 let hardwareSnapshotForSession = null
 let hardwareSnapshotError = null
@@ -90,9 +92,9 @@ const targetLanguages = [...targetLanguageOptions].sort((a, b) =>
 
 // Q4_K_M file sizes; runtime estimate covers context and inference buffers.
 const localLlmModels = [
-  { value: 'qwen2.5', label: 'Qwen 2.5', tier: 'simple', size: '7B', minMemoryGiB: 4.68, cpuThreads: 8, rank: 1 },
-  { value: 'llama3.1', label: 'Llama 3.1', tier: 'medium', size: '8B', minMemoryGiB: 4.92, cpuThreads: 10, rank: 2 },
-  { value: 'gemma2', label: 'Gemma 2', tier: 'advanced', size: '9B', minMemoryGiB: 5.76, cpuThreads: 12, rank: 3 }
+  { value: 'qwen2.5', label: 'Qwen 2.5', tier: 'simple', size: '7B', minMemoryGiB: 4.68, cpuCapacity: 8, rank: 1 },
+  { value: 'llama3.1', label: 'Llama 3.1', tier: 'medium', size: '8B', minMemoryGiB: 4.92, cpuCapacity: 10, rank: 2 },
+  { value: 'gemma2', label: 'Gemma 2', tier: 'advanced', size: '9B', minMemoryGiB: 5.76, cpuCapacity: 12, rank: 3 }
 ]
 
 function modelDisplayName(model, t) {
@@ -145,17 +147,27 @@ function getModelFits(hardware) {
   const ram = Number(hardware?.total_ram_gib)
   if (!Number.isFinite(ram) || ram <= 0) return []
   const threads = Number(hardware.cpu_threads)
+  const cores = Number(hardware.cpu_cores)
+  const maxClockMHz = Number(hardware.cpu_max_clock_mhz)
   const acceleratedGPUs = hardware.accelerated_gpus ?? []
   const gpuMemory = Math.max(0, ...acceleratedGPUs
     .map(gpu => Number(gpu?.free_vram_gib ?? gpu?.total_vram_gib))
     .filter(Number.isFinite))
   const availableRam = Math.max(0, ram - SYSTEM_MEMORY_RESERVE_GIB)
   const cpuKnown = Number.isFinite(threads) && threads > 0
+  const physicalCores = Number.isFinite(cores) && cores > 0
+    ? Math.min(threads, cores) : threads
+  // Count physical cores fully and SMT siblings partially; use the reported
+  // maximum clock to distinguish CPUs that have the same logical thread count.
+  const effectiveCpuCapacity = cpuKnown
+    ? (physicalCores + Math.max(0, threads - physicalCores) * CPU_SMT_THREAD_WEIGHT)
+      * (Number.isFinite(maxClockMHz) && maxClockMHz > 0 ? maxClockMHz / CPU_REFERENCE_CLOCK_MHZ : 1)
+    : 0
 
   return localLlmModels.map(model => {
     const workingMemory = model.minMemoryGiB + MODEL_RUNTIME_MEMORY_GIB
     const cpuMemoryMargin = availableRam - workingMemory
-    const cpuSpeedRatio = cpuKnown ? threads / model.cpuThreads : 0
+    const cpuSpeedRatio = cpuKnown ? effectiveCpuCapacity / model.cpuCapacity : 0
     const cpuRamHeadroom = Math.max(0, cpuMemoryMargin) / ram
     const ramScore = Math.min(1, cpuRamHeadroom / 0.4)
     const cpuScore = Math.min(1, cpuSpeedRatio)
@@ -322,7 +334,7 @@ function ModelSuitability({ models, t }) {
   )
 }
 
-function HardwareSummary({ hardware, scanState, scanMessage, onScan, t }) {
+function HardwareSummary({ hardware, scanState, scanMessage, onScan, locale, t }) {
   const suitability = getModelFits(hardware)
   const detectedGPUs = hardware?.accelerated_gpus?.length
     ? hardware.accelerated_gpus : (hardware?.nvidia_gpus ?? [])
@@ -333,7 +345,10 @@ function HardwareSummary({ hardware, scanState, scanMessage, onScan, t }) {
     ? [
         hardware.cpu,
         hardware.cpu_cores ? `${hardware.cpu_cores} ${t('pages.settings.hardware.cores')}` : null,
-        hardware.cpu_threads ? `${hardware.cpu_threads} ${t('pages.settings.hardware.threads')}` : null
+        hardware.cpu_threads ? `${hardware.cpu_threads} ${t('pages.settings.hardware.threads')}` : null,
+        hardware.cpu_max_clock_mhz ? t('pages.settings.hardware.cpuMaxClock', {
+          value: (hardware.cpu_max_clock_mhz / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })
+        }) : null
       ].filter(Boolean).join(' · ')
     : t('pages.settings.hardware.unknown')
 
@@ -525,6 +540,7 @@ function LocalModelPicker({ value, installedModels, inventoryError, modelJobs, m
         scanState={scanState}
         scanMessage={scanMessage}
         onScan={onScan}
+        locale={currentLanguage}
         t={t}
       />
     </div>

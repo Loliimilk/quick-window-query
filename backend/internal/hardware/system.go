@@ -14,15 +14,16 @@ import (
 	"time"
 )
 
-// SystemInfo contains only the machine information needed for a local model
-// memory estimate. GPU memory is reported only when nvidia-smi can measure it.
+// SystemInfo contains the machine information used for a local model-fit estimate.
+// GPU memory is reported only when nvidia-smi can measure it.
 type SystemInfo struct {
-	CPU         string      `json:"cpu"`
-	CPUCores    int         `json:"cpu_cores"`
-	CPUThreads  int         `json:"cpu_threads"`
-	TotalRAMGiB float64     `json:"total_ram_gib"`
-	GPUs        []string    `json:"gpus"`
-	NvidiaGPUs  []NvidiaGPU `json:"nvidia_gpus,omitempty"`
+	CPU            string      `json:"cpu"`
+	CPUCores       int         `json:"cpu_cores"`
+	CPUThreads     int         `json:"cpu_threads"`
+	CPUMaxClockMHz int         `json:"cpu_max_clock_mhz,omitempty"`
+	TotalRAMGiB    float64     `json:"total_ram_gib"`
+	GPUs           []string    `json:"gpus"`
+	NvidiaGPUs     []NvidiaGPU `json:"nvidia_gpus,omitempty"`
 }
 
 type NvidiaGPU struct {
@@ -31,11 +32,12 @@ type NvidiaGPU struct {
 }
 
 type windowsInfo struct {
-	TotalRAMBytes float64  `json:"total_ram_bytes"`
-	CPU           string   `json:"cpu"`
-	CPUCores      int      `json:"cpu_cores"`
-	CPUThreads    int      `json:"cpu_threads"`
-	GPUs          []string `json:"gpus"`
+	TotalRAMBytes  float64  `json:"total_ram_bytes"`
+	CPU            string   `json:"cpu"`
+	CPUCores       int      `json:"cpu_cores"`
+	CPUThreads     int      `json:"cpu_threads"`
+	CPUMaxClockMHz int      `json:"cpu_max_clock_mhz"`
+	GPUs           []string `json:"gpus"`
 }
 
 const bytesPerGiB = 1024 * 1024 * 1024
@@ -49,7 +51,7 @@ func Inspect(ctx context.Context) (SystemInfo, error) {
 	scanCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
-	const script = `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $computer = Get-CimInstance -ClassName Win32_ComputerSystem; $processors = @(Get-CimInstance -ClassName Win32_Processor); $processor = $processors | Select-Object -First 1; $cpuCores = ($processors | Measure-Object -Property NumberOfCores -Sum).Sum; $cpuThreads = ($processors | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum; $graphics = @((Get-CimInstance -ClassName Win32_VideoController | Where-Object { $_.Name } | ForEach-Object { [string]$_.Name } | Select-Object -Unique)); [PSCustomObject]@{ total_ram_bytes = [double]$computer.TotalPhysicalMemory; cpu = [string]$processor.Name; cpu_cores = [int]$cpuCores; cpu_threads = [int]$cpuThreads; gpus = [string[]]$graphics } | ConvertTo-Json -Compress`
+	const script = `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $computer = Get-CimInstance -ClassName Win32_ComputerSystem; $processors = @(Get-CimInstance -ClassName Win32_Processor); $processor = $processors | Select-Object -First 1; $cpuCores = ($processors | Measure-Object -Property NumberOfCores -Sum).Sum; $cpuThreads = ($processors | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum; $cpuMaxClock = ($processors | Measure-Object -Property MaxClockSpeed -Maximum).Maximum; $graphics = @((Get-CimInstance -ClassName Win32_VideoController | Where-Object { $_.Name } | ForEach-Object { [string]$_.Name } | Select-Object -Unique)); [PSCustomObject]@{ total_ram_bytes = [double]$computer.TotalPhysicalMemory; cpu = [string]$processor.Name; cpu_cores = [int]$cpuCores; cpu_threads = [int]$cpuThreads; cpu_max_clock_mhz = [int]$cpuMaxClock; gpus = [string[]]$graphics } | ConvertTo-Json -Compress`
 	cmd := exec.CommandContext(scanCtx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	output, err := cmd.Output()
 	if err != nil {
@@ -68,12 +70,13 @@ func Inspect(ctx context.Context) (SystemInfo, error) {
 	}
 
 	info := SystemInfo{
-		CPU:         strings.TrimSpace(raw.CPU),
-		CPUCores:    raw.CPUCores,
-		CPUThreads:  raw.CPUThreads,
-		TotalRAMGiB: roundGiB(raw.TotalRAMBytes / bytesPerGiB),
-		GPUs:        raw.GPUs,
-		NvidiaGPUs:  inspectNvidiaGPUs(scanCtx),
+		CPU:            strings.TrimSpace(raw.CPU),
+		CPUCores:       raw.CPUCores,
+		CPUThreads:     raw.CPUThreads,
+		CPUMaxClockMHz: raw.CPUMaxClockMHz,
+		TotalRAMGiB:    roundGiB(raw.TotalRAMBytes / bytesPerGiB),
+		GPUs:           raw.GPUs,
+		NvidiaGPUs:     inspectNvidiaGPUs(scanCtx),
 	}
 	return info, nil
 }
