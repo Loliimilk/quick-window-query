@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { isHardwareSnapshot, readHardwareCache, writeHardwareCache } from '../../../features/settings/hardwareCache.js'
 import { getModelFits } from '../../../features/settings/modelSuitability.js'
-import { requestModelInventory } from './useModelInventory.js'
+import { requestModelInventory } from '../../../features/settings/modelInventory.js'
 
 let hardwareSnapshotRequest = null
 let hardwareSnapshotForSession = null
