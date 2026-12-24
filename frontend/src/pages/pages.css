@@ -5,9 +5,9 @@
   padding: 10px;
   box-sizing: border-box;
   overflow: auto;
-  background-color: rgb(65, 65, 65);
+  background-color: var(--app-background);
   color: white;
-  scrollbar-color: #777 rgb(65, 65, 65);
+  scrollbar-color: #777 var(--app-background);
   scrollbar-width: thin;
 }
 
@@ -16,12 +16,12 @@
 }
 
 .content::-webkit-scrollbar-track {
-  background: rgb(65, 65, 65);
+  background: var(--app-background);
 }
 
 .content::-webkit-scrollbar-thumb {
   background: #777;
-  border: 2px solid rgb(65, 65, 65);
+  border: 2px solid var(--app-background);
   border-radius: 6px;
 }
 

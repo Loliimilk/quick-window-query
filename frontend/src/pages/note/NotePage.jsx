@@ -303,7 +303,7 @@ function Notebook({
             : hasFolderContents
             ? t('pages.notes.deleteWarning.folderContents')
             : t('pages.notes.deleteWarning.' + deleteRequest.kind)}
-          delay={folderDeletion || fileDeletion ? 3000 : 0}
+          delayed={Boolean(folderDeletion || fileDeletion)}
           error={deleteRequest.error ? t('pages.notes.deleteFailed') : null}
           onClose={() => setDeleteRequest(null)}
           onConfirm={(deleteRequest.kind === 'folder' && !folderDeletion) || fileDeletion?.count === 0 ? null : confirmDelete}

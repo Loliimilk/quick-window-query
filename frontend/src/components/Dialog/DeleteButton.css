@@ -1,0 +1,27 @@
+.delete-button:disabled {
+  position: relative;
+  overflow: hidden;
+  color: #dec6c6;
+  background: #57282c;
+  cursor: default;
+}
+
+.delete-button:disabled span {
+  position: relative;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .delete-button:disabled::before {
+    position: absolute;
+    inset: 0;
+    content: '';
+    background: #a33237;
+    transform-origin: left;
+    animation: delete-delay var(--delete-delay) linear both;
+  }
+}
+
+@keyframes delete-delay {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}

@@ -1,10 +1,11 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import { setSelectedCompletion } from '@codemirror/autocomplete'
 import useMarkdownEditor from '../hooks/useMarkdownEditor.js'
 import useMarkdownMenu from '../hooks/useMarkdownMenu.js'
 import { getGrammarCategory } from '../../../grammar/categories.js'
 import { findLinkedNote, getNoteLinkTitle, getWikiTargets } from '../../../features/notes/wikiLinks.js'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
+import ModalDialog from '../../../components/Dialog/ModalDialog.jsx'
 import MarkdownActionMenu from './MarkdownActionMenu.jsx'
 
 function NoteSentenceText({ note, activeExplanationId, onHoverExplanation }) {
@@ -46,7 +47,6 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
   const activeExplanationId = hoveredExplanationId
   const [clipboardError, setClipboardError] = useState(false)
   const [externalLink, setExternalLink] = useState(null)
-  const externalLinkDialogRef = useRef(null)
   const externalLinkTitleId = useId()
   const backlinks = useMemo(() => notes.filter(otherNote =>
     otherNote.id !== note.id
@@ -72,9 +72,10 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
   const { markdownMenu, markdownMenuRef, openMarkdownMenu, closeMarkdownMenu } =
     useMarkdownMenu(editorViewRef, restoreSelection)
 
-  useLayoutEffect(() => {
-    if (externalLink) externalLinkDialogRef.current.showModal()
-  }, [externalLink])
+  function cancelExternalLink() {
+    setExternalLink(null)
+    restoreSelection(externalLink.start, externalLink.end)
+  }
 
   const insertExternalLink = event => {
     event.preventDefault()
@@ -95,7 +96,6 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
     const destination = url.href.replace(/\(/g, '%28').replace(/\)/g, '%29')
     const insert = `[${label}](${destination})`
     view.dispatch({ changes: { from: start, to: end, insert } })
-    externalLinkDialogRef.current.close()
     setExternalLink(null)
     restoreSelection(start + insert.length, start + insert.length)
   }
@@ -205,15 +205,7 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
         />
       )}
       {externalLink && (
-        <dialog
-          ref={externalLinkDialogRef}
-          className="notes-link-dialog"
-          aria-labelledby={externalLinkTitleId}
-          onClose={() => {
-            setExternalLink(null)
-            restoreSelection(externalLink.start, externalLink.end)
-          }}
-        >
+        <ModalDialog className="notes-link-dialog" titleId={externalLinkTitleId} onDismiss={cancelExternalLink}>
           <form onSubmit={insertExternalLink}>
             <h2 id={externalLinkTitleId}>{t('pages.notes.markdownMenu.externalLink')}</h2>
             <label>
@@ -221,11 +213,11 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
               <input name="url" type="url" placeholder="https://example.com" required onInput={event => event.currentTarget.setCustomValidity('')} />
             </label>
             <div className="notes-link-dialog-actions">
-              <button type="button" onClick={() => externalLinkDialogRef.current.close()}>{t('pages.notes.markdownMenu.cancel')}</button>
+              <button type="button" onClick={cancelExternalLink}>{t('pages.notes.markdownMenu.cancel')}</button>
               <button type="submit">{t('pages.notes.markdownMenu.insertLink')}</button>
             </div>
           </form>
-        </dialog>
+        </ModalDialog>
       )}
     </article>
   )

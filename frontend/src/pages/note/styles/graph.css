@@ -61,7 +61,7 @@
 .notes-graph-node:focus-visible .notes-graph-hit{ stroke: #9868e8; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .notes-graph-node text{
   fill: #d5d5d5;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-ui);
   font-size: 13px;
   transition: fill var(--graph-hover-transition), transform var(--graph-label-transition);
   pointer-events: auto;
@@ -94,7 +94,7 @@
   .notes-graph-edges line{ transition: none; }
 }
 
-.notes-graph-settings{ position:absolute; top:12px; right:12px; z-index:4; font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; color:#e4e4e4; }
+.notes-graph-settings{ position:absolute; top:12px; right:12px; z-index:4; font:13px/1.4 var(--font-compact); color:#e4e4e4; }
 .notes-graph-settings-toggle{ display:grid; place-items:center; margin-left:auto; width:32px; height:32px; border:1px solid #505050; border-radius:6px; background:#292929; color:#c8c8c8; cursor:pointer; }
 .notes-graph-settings-toggle:hover,.notes-graph-settings-toggle[aria-expanded="true"]{ background:#383838; color:#fff; }
 .notes-graph-settings-toggle:focus-visible,.notes-graph-settings-panel button:focus-visible,.notes-graph-settings-panel input:focus-visible,.notes-graph-settings-panel summary:focus-visible{ outline:2px solid #a99ad4; outline-offset:2px; }

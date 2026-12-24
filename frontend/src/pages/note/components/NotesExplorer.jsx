@@ -4,10 +4,8 @@ import { NOTE_DRAG_TYPE } from '../../../features/notes/noteConstants.js'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
 import { CANVAS_DOCUMENT_ID } from '../../../features/notes/workspaceStore.js'
 import { isLanguageCanvas, isLanguageFolder, isPhrasesFolder, noteLanguages } from '../../../features/notes/noteLanguages.js'
+import MaterialIcon from './MaterialIcon.jsx'
 
-const folderIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5h5l1.8 2h8.2v8.5h-15z" /></svg>
-const canvasIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M8 3v14M3 8h5m0 4h9" /></svg>
-const noteIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3" /></svg>
 const phraseIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H8l-4 3v-3.3A2 2 0 0 1 3 12V6a2 2 0 0 1 2-2Z" /></svg>
 const phrasesFolderIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7l-4 3v-3.4A2 2 0 0 1 2 10V5a2 2 0 0 1 2-2Zm12.5 4.5a2 2 0 0 1 1.5 2v4a2 2 0 0 1-1 1.7V18l-3.5-2.5H10" /></svg>
 const graphIcon = <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 7.5 2.8M6 14l7.5-2.8" /><circle cx="4" cy="5.5" r="2" /><circle cx="4" cy="14.5" r="2" /><circle cx="16" cy="10" r="2" /></svg>
@@ -42,7 +40,9 @@ function ExplorerItem({ item, kind, depth, active, selected, onOpen, onOpenBesid
   return (
     <div className={`notes-file-row notes-tree-row ${active ? 'is-active' : ''} ${selected ? 'is-file-selected' : ''}`} data-selectable-file={selectable ? item.id : undefined} style={{ '--tree-depth': depth }} draggable={selectable} onDragStart={event => onDragStart(event, item.id, kind)} onDragEnd={onDragEnd}>
       <button type="button" className="notes-file-open" title={title} aria-current={active ? 'page' : undefined} aria-pressed={selected ? true : undefined} onClick={event => onOpen(item.id, event)}>
-        <span className={`notes-tree-icon ${item.phrase ? 'notes-phrase-icon' : ''}`}>{kind === 'canvas' ? canvasIcon : item.phrase ? phraseIcon : noteIcon}</span>
+        <span className={`notes-tree-icon ${item.phrase ? 'notes-phrase-icon' : ''}`}>
+          {item.phrase ? phraseIcon : <MaterialIcon kind={kind === 'canvas' ? 'canvases' : 'notes'} />}
+        </span>
         <span className="notes-file-title">{title}</span>
       </button>
       <button type="button" className="notes-open-beside" aria-label={t('pages.notes.openBesideNamed', { title })} title={t('pages.notes.openBeside')} onClick={() => onOpenBeside(item.id)}>
@@ -285,7 +285,7 @@ export function NotesExplorer({ notes, folders, canvases, activeFolderId, active
                 <button type="button" className="notes-folder-name" title={isLanguageFolder(folder.id) ? undefined : t('pages.notes.renameHint')} aria-current={selectedFolderId === folder.id ? 'location' : undefined} onClick={() => openFolder(folder.id)} onDoubleClick={() => rename('folder', folder)} onKeyDown={event => renameOnF2(event, 'folder', folder)}>
                   {language ? (
                     <span className="notes-language-direction">{language.toUpperCase()} → {noteLanguages[language].targetLanguage.toUpperCase()}</span>
-                  ) : phrases ? phrasesFolderIcon : folderIcon}
+                  ) : phrases ? phrasesFolderIcon : <MaterialIcon kind="folders" />}
                   <span>{folderName}</span>
                 </button>
               )}
@@ -329,9 +329,9 @@ export function NotesExplorer({ notes, folders, canvases, activeFolderId, active
         <button type="button" className="notes-icon-button notes-mobile-close-button" aria-label={t('pages.notes.hideNotes')} title={t('pages.notes.hideNotes')} onClick={onCloseMobile}>{collapseIcon}</button>
         <h1>{t('pages.notes.title')}</h1>
       </div><div className="notes-explorer-actions">
-        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newNote')} title={t('pages.notes.newNote')} onClick={onCreate}>{noteIcon}</button>
-        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newFolder')} title={t('pages.notes.newFolder')} onClick={() => beginCreate('folder')}>{folderIcon}</button>
-        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newCanvas')} title={t('pages.notes.newCanvas')} onClick={() => beginCreate('canvas')}>{canvasIcon}</button>
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newNote')} title={t('pages.notes.newNote')} onClick={onCreate}><MaterialIcon kind="notes" /></button>
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newFolder')} title={t('pages.notes.newFolder')} onClick={() => beginCreate('folder')}><MaterialIcon kind="folders" /></button>
+        <button type="button" className="notes-icon-button" aria-label={t('pages.notes.newCanvas')} title={t('pages.notes.newCanvas')} onClick={() => beginCreate('canvas')}><MaterialIcon kind="canvases" /></button>
         <button type="button" className="notes-icon-button" aria-label={t('pages.notes.openGraph')} title={t('pages.notes.openGraph')} onClick={onOpenGraph}>{graphIcon}</button>
       </div></div>
       <label className="notes-search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg><span className="sr-only">{t('pages.notes.search')}</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('pages.notes.search')} />{query && <button type="button" aria-label={t('pages.notes.clearSearch')} onClick={() => setQuery('')}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg></button>}</label>

@@ -1,21 +1,7 @@
-import { useEffect, useRef } from 'react'
-
-const itemIcons = {
-  notes: <path d="M5 2.5h7l3 3v12H5zM12 2.5v3h3" />,
-  folders: <path d="M2.5 5.5h5l1.8 2h8.2v8.5h-15z" />,
-  canvases: <><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M8 3v14M3 8h5m0 4h9" /></>
-}
+import ModalDialog from '../../../components/Dialog/ModalDialog.jsx'
+import MaterialIcon from './MaterialIcon.jsx'
 
 export function NotesImportDialog({ plan, error, onCancel, onConfirm, t }) {
-  const ref = useRef(null)
-  const heading = useRef(null)
-  useEffect(() => {
-    const dialog = ref.current
-    dialog.showModal()
-    heading.current.focus()
-    return () => dialog.close()
-  }, [])
-
   const groups = Object.entries(plan?.additions ?? {}).filter(([, labels]) => labels.length)
   const hasAdditions = groups.length > 0
   const singleNote = plan?.notePreviews.length === 1 && !plan.additions.canvases.length
@@ -27,17 +13,12 @@ export function NotesImportDialog({ plan, error, onCancel, onConfirm, t }) {
       : duplicates.length && !unsupported.length ? 'alreadyHere'
         : unsupported.length && !duplicates.length ? 'unsupportedOnly' : 'empty'
   return (
-    <dialog
-      ref={ref}
-      className="notes-import-dialog"
-      aria-labelledby="notes-import-title"
-      onCancel={event => { event.preventDefault(); onCancel() }}
-    >
-      <h2 id="notes-import-title" ref={heading} tabIndex={-1}>{t('pages.notes.archive.' + title)}</h2>
+    <ModalDialog className="notes-import-dialog" titleId="notes-import-title" onDismiss={onCancel}>
+      <h2 id="notes-import-title" data-initial-focus tabIndex={-1}>{t('pages.notes.archive.' + title)}</h2>
       {singleNote ? (
         <div className="notes-import-single">
           <div className="notes-import-file">
-            <svg viewBox="0 0 20 20" aria-hidden="true">{itemIcons.notes}</svg>
+            <MaterialIcon kind="notes" />
             <div>
               <strong>{singleNote.title}</strong>
               <span>{singleNote.folder || t('pages.notes.allNotes')}</span>
@@ -53,7 +34,7 @@ export function NotesImportDialog({ plan, error, onCancel, onConfirm, t }) {
               <ul aria-label={t('pages.notes.archive.' + kind)}>
                 {labels.map((label, index) => (
                   <li key={index}>
-                    <svg viewBox="0 0 20 20" aria-hidden="true">{itemIcons[kind]}</svg>
+                    <MaterialIcon kind={kind} />
                     <span>{label}</span>
                   </li>
                 ))}
@@ -80,6 +61,6 @@ export function NotesImportDialog({ plan, error, onCancel, onConfirm, t }) {
         <button type="button" onClick={onCancel}>{t('pages.notes.archive.' + (hasAdditions ? 'cancel' : 'close'))}</button>
         {hasAdditions && <button type="button" className="notes-import-confirm" onClick={onConfirm}>{t('pages.notes.archive.add')}</button>}
       </div>
-    </dialog>
+    </ModalDialog>
   )
 }

@@ -35,12 +35,58 @@ function ContextMenuIcon({ name }) {
   )
 }
 
+function MenuRow({ icon, label, submenu = false, ...props }) {
+  const [layout, setLayout] = useState(null)
+
+  function expand(event) {
+    const row = event.currentTarget
+    const label = row.children[1]
+    if (!label || label.scrollWidth <= label.clientWidth + 1) {
+      setLayout(null)
+      return
+    }
+    const bounds = row.getBoundingClientRect()
+    const width = Math.min(bounds.width + label.scrollWidth - label.clientWidth + 2, Math.max(32, window.innerWidth - 16))
+    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(bounds.top, window.innerHeight - bounds.height - 8))
+    setLayout({ left, top, width })
+  }
+
+  const contents = (
+    <>
+      <ContextMenuIcon name={icon} />
+      <span>{label}</span>
+      {submenu && <svg className="notes-context-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>}
+    </>
+  )
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="notes-context-row"
+      aria-label={label}
+      onMouseEnter={expand}
+      onMouseLeave={() => setLayout(null)}
+      onFocus={expand}
+      onBlur={() => setLayout(null)}
+      onMouseDown={event => event.preventDefault()}
+      {...props}
+    >
+      {contents}
+      {layout && (
+        <span className={'notes-context-row notes-context-row-expanded' + (submenu ? ' has-chevron' : '')}
+          style={layout} aria-hidden="true">
+          {contents}
+        </span>
+      )}
+    </button>
+  )
+}
+
 export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onClipboardError, onEdit, onInlineFormat, onExternalLink, onClose, t }) {
   const [openSubmenu, setOpenSubmenu] = useState(null)
-  const [expandedRow, setExpandedRow] = useState(null)
   const focusFirstOnOpen = useRef(false)
   const focusParentOnClose = useRef(null)
-  const expandedRowTimer = useRef(null)
   const validSelection = Number.isInteger(selection?.start)
     && Number.isInteger(selection?.end)
     && selection.start >= 0
@@ -66,38 +112,6 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
   }
 
   const inlineFormat = marker => () => onInlineFormat(marker, start, end)
-
-  const showExpandedRow = (event, icon, hasChevron = false) => {
-    const row = event.currentTarget
-    const label = row.children[1]
-    window.clearTimeout(expandedRowTimer.current)
-    if (!label || label.scrollWidth <= label.clientWidth + 1) {
-      setExpandedRow(null)
-      return
-    }
-    const rowStyle = window.getComputedStyle(row)
-    const bounds = row.getBoundingClientRect()
-    const width = Math.min(bounds.width + label.scrollWidth - label.clientWidth + 2, Math.max(32, window.innerWidth - 16))
-    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))
-    const top = Math.max(8, Math.min(bounds.top, window.innerHeight - bounds.height - 8))
-    setExpandedRow({
-      layout: { left, top, width },
-      row,
-      label: label.textContent,
-      icon,
-      hasChevron,
-      font: rowStyle.font,
-      lineHeight: rowStyle.lineHeight,
-      letterSpacing: rowStyle.letterSpacing
-    })
-  }
-  const keepExpandedRow = () => window.clearTimeout(expandedRowTimer.current)
-  const hideExpandedRow = () => {
-    window.clearTimeout(expandedRowTimer.current)
-    expandedRowTimer.current = window.setTimeout(() => setExpandedRow(null), 100)
-  }
-
-  useLayoutEffect(() => () => window.clearTimeout(expandedRowTimer.current), [])
 
   const transformLines = transform => {
     const { lineStart, lineEnd } = getSelectedLineBounds()
@@ -271,41 +285,26 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     } }
   ]
   const renderAction = action => (
-    <button
+    <MenuRow
       key={action.key}
-      type="button"
-      role="menuitem"
-      className="notes-context-row"
-      aria-label={t('pages.notes.markdownMenu.' + action.key)}
+      icon={action.icon ?? action.key}
+      label={t('pages.notes.markdownMenu.' + action.key)}
       disabled={action.disabled}
-      onMouseEnter={event => showExpandedRow(event, action.icon ?? action.key)}
-      onMouseLeave={hideExpandedRow}
-      onFocus={event => showExpandedRow(event, action.icon ?? action.key)}
-      onBlur={hideExpandedRow}
-      onMouseDown={event => event.preventDefault()}
       onClick={() => runAction(action)}
-    >
-      <ContextMenuIcon name={action.icon ?? action.key} />
-      <span>{t('pages.notes.markdownMenu.' + action.key)}</span>
-    </button>
+    />
   )
   const renderSubmenu = (key, icon, actions) => {
     const label = t('pages.notes.markdownMenu.' + key)
     const isOpen = openSubmenu === key
     return (
       <div className="notes-context-submenu-wrap" key={key} onMouseEnter={() => setOpenSubmenu(key)} onMouseLeave={() => setOpenSubmenu(value => value === key ? null : value)}>
-        <button
-          type="button"
-          role="menuitem"
-          className="notes-context-row"
+        <MenuRow
+          icon={icon}
+          label={label}
+          submenu
           data-menu-trigger={key}
           aria-haspopup="menu"
           aria-expanded={isOpen}
-          onMouseEnter={event => showExpandedRow(event, icon, true)}
-          onMouseLeave={hideExpandedRow}
-          onFocus={event => showExpandedRow(event, icon, true)}
-          onBlur={hideExpandedRow}
-          onMouseDown={event => event.preventDefault()}
           onClick={() => {
             const submenu = menuRef.current?.querySelector('[data-submenu="' + key + '"]')
             if (submenu) submenu.querySelector('[role="menuitem"]')?.focus()
@@ -314,11 +313,7 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
               setOpenSubmenu(key)
             }
           }}
-        >
-          <ContextMenuIcon name={icon} />
-          <span>{label}</span>
-          <svg className="notes-context-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
-        </button>
+        />
         {isOpen && (
           <div className="notes-context-submenu" role="menu" aria-label={label} data-submenu={key} style={{ left: -9999, top: 0 }}>
             {actions.map(renderAction)}
@@ -360,52 +355,25 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     }
   }
 
-  return (
-    <>
-      {createPortal(
-        <div
-          ref={menuRef}
-          className="notes-context-menu"
-          role="menu"
-          tabIndex={-1}
-          aria-label={t('pages.notes.markdownMenu.title')}
-          style={{ left: position.x, top: position.y }}
-          onKeyDown={handleKeyDown}
-          onContextMenu={event => event.preventDefault()}
-        >
-          {rootActions.map(renderAction)}
-          <div className="notes-context-separator" />
-          {renderSubmenu('format', 'format', markActions)}
-          {renderSubmenu('paragraphMenu', 'paragraph', paragraphActions)}
-          {renderSubmenu('insertMenu', 'insert', insertActions)}
-          <div className="notes-context-separator" />
-          {clipboardActions.map(renderAction)}
-        </div>,
-        document.body
-      )}
-      {expandedRow && createPortal(
-        <button
-          type="button"
-          className={'notes-context-row notes-context-row-expanded' + (expandedRow.hasChevron ? ' has-chevron' : '')}
-          aria-hidden="true"
-          tabIndex={-1}
-          style={{
-            ...expandedRow.layout,
-            font: expandedRow.font,
-            lineHeight: expandedRow.lineHeight,
-            letterSpacing: expandedRow.letterSpacing
-          }}
-          onMouseEnter={keepExpandedRow}
-          onMouseLeave={hideExpandedRow}
-          onMouseDown={event => event.preventDefault()}
-          onClick={() => expandedRow.row?.click()}
-        >
-          <ContextMenuIcon name={expandedRow.icon} />
-          <span>{expandedRow.label}</span>
-          {expandedRow.hasChevron && <svg className="notes-context-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>}
-        </button>,
-        document.body
-      )}
-    </>
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="notes-context-menu"
+      role="menu"
+      tabIndex={-1}
+      aria-label={t('pages.notes.markdownMenu.title')}
+      style={{ left: position.x, top: position.y }}
+      onKeyDown={handleKeyDown}
+      onContextMenu={event => event.preventDefault()}
+    >
+      {rootActions.map(renderAction)}
+      <div className="notes-context-separator" />
+      {renderSubmenu('format', 'format', markActions)}
+      {renderSubmenu('paragraphMenu', 'paragraph', paragraphActions)}
+      {renderSubmenu('insertMenu', 'insert', insertActions)}
+      <div className="notes-context-separator" />
+      {clipboardActions.map(renderAction)}
+    </div>,
+    document.body
   )
 }

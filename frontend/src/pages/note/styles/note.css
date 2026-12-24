@@ -1,6 +1,6 @@
 /* Page shell, explorer, and workspace structure. */
 .notes-page{
-  --notes-page: #414141;
+  --notes-page: var(--app-background);
   --notes-paper: #202020;
   --notes-ink: #d0cfcc;
   --notes-sidebar: #303030;
@@ -19,7 +19,7 @@
   overflow: hidden;
   color: var(--notes-text);
   background: var(--notes-page);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-ui);
   font-size: 14px;
   line-height: 1.45;
   scrollbar-color: #737373 transparent;

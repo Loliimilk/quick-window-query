@@ -193,7 +193,7 @@
   margin: 0;
   overflow: hidden;
   color: #f2efec;
-  font-family: Georgia, Cambria, "Times New Roman", Times, serif;
+  font-family: var(--font-phrase);
   font-size: 15px;
   line-height: 1.45;
   -webkit-box-orient: vertical;
