@@ -1,5 +1,6 @@
 {
   "navigation": {
+    "loadError": "Couldn’t load the page. Select it again to retry.",
     "home": "Home",
     "notes": "Notes",
     "dictionary": "Reference",

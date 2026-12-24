@@ -1,122 +1,73 @@
-import { useEffect, useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
+import { useTranslation } from 'react-i18next'
 import './App.css'
 import './pages/pages.css'
-
 import Sidebar from './components/Sidebar/Sidebar.jsx'
-
-import CapturePage from './pages/capture/CapturePage.jsx'
-import Dictionary from './pages/dictionary/dictionary.jsx'
-import NotePage from './pages/note/NotePage.jsx'
-import Settings from './pages/settings/settings.jsx'
+import { usePageNavigation } from './pages/usePageNavigation.js'
 import { useNotes } from './features/notes/useNotes.js'
+import { useCaptureIntervalSync } from './features/settings/useCaptureIntervalSync.js'
+import { getSettingsStorageStatus, subscribeToSettingsStorageStatus } from './features/settings/settingsStore.js'
 import { getLanguageStorageError } from './i18n.js'
-import { useTranslation } from 'react-i18next'
-import {
-  getSettingsStorageStatus,
-  readSettings,
-  subscribeToSettingsStorageStatus,
-  syncCaptureInterval
-} from './features/settings/settingsStore.js'
 
-function App() {
+function StorageAlerts({ readError, retryRead }) {
   const { t } = useTranslation()
-  const [activeTab, setActiveTab] = useState('logo')
-  const [layoutDraft, setLayoutDraft] = useState(null)
-  const [openedNoteId, setOpenedNoteId] = useState(null)
   const languageError = getLanguageStorageError()
-  const [intervalSeconds, setIntervalSeconds] = useState(() => readSettings().captureIntervalSeconds)
-  const [captureSyncState, setCaptureSyncState] = useState('syncing')
-  const [settingsStorageStatus, setSettingsStorageStatus] = useState(getSettingsStorageStatus)
+  const status = useSyncExternalStore(subscribeToSettingsStorageStatus, getSettingsStorageStatus)
 
-  useEffect(() => subscribeToSettingsStorageStatus(setSettingsStorageStatus), [])
+  return (
+    <>
+      {languageError && (
+        <div className="settings-storage-alert" role="alert">{t(`pages.settings.storage.${languageError}`)}</div>
+      )}
+      {status && (
+        <div className={`settings-storage-alert settings-storage-alert--${status}`} role="alert">
+          {t(`pages.settings.storage.${status}`)}
+        </div>
+      )}
+      {readError && (
+        <div role="alert" style={{ padding: 16, background: '#382a28', color: '#f2d3cf' }}>
+          <span>{t('pages.notes.readError')}</span> <button type="button" onClick={retryRead}>{t('pages.notes.retryRead')}</button>
+        </div>
+      )}
+    </>
+  )
+}
 
-  useEffect(() => {
-    let cancelled = false
-    let retryTimer
-    let retryDelayMs = 500
+export default function App() {
+  const { t } = useTranslation()
+  const { tab, Page, noteId, openTab, loadError } = usePageNavigation()
+  const captureSync = useCaptureIntervalSync()
+  const notebook = useNotes()
+  const [layoutDraft, setLayoutDraft] = useState(null)
 
-    const syncSavedCaptureInterval = async () => {
-      try {
-        await syncCaptureInterval(intervalSeconds)
-        if (!cancelled) setCaptureSyncState('ready')
-      } catch {
-        if (cancelled) return
-        setCaptureSyncState('error')
-        retryTimer = window.setTimeout(syncSavedCaptureInterval, retryDelayMs)
-        retryDelayMs = Math.min(retryDelayMs * 2, 10000)
-      }
-    }
-
-    syncSavedCaptureInterval()
-    return () => {
-      cancelled = true
-      window.clearTimeout(retryTimer)
-    }
-  }, [intervalSeconds])
-
-  const {
-    notes,
-    readError,
-    saveError,
-    retrySave,
-    retryRead,
-    acceptImportedNotes,
-    handleAddPhraseToNotes,
-    handleCreateNote,
-    handleUpdateNote,
-    handleReorderNote
-  } = useNotes()
-
-  const addPhraseToNotes = (sentence) => {
-    setOpenedNoteId(handleAddPhraseToNotes(sentence))
-    setActiveTab('note')
-  }
-
-  const changeActiveTab = tab => {
-    setActiveTab(tab)
-    if (tab !== 'note') setOpenedNoteId(null)
-  }
-
-  const renderPage = () => {
-    switch (activeTab) {
-      case 'logo':      return <CapturePage onAddPhraseToNotes={addPhraseToNotes} />
-      case 'directory': return <Dictionary />
-      case 'note':      return readError ? null : (
-        <NotePage
-          notes={notes}
-          saveError={saveError}
-          onRetrySave={retrySave}
-          onImportNotes={acceptImportedNotes}
-          initialNoteId={openedNoteId}
-          onCreateNote={handleCreateNote}
-          onUpdateNote={handleUpdateNote}
-          layoutDraft={layoutDraft}
-          onLayoutDraft={setLayoutDraft}
-          onReorderNote={handleReorderNote}
-        />
-      )
-      case 'settings':  return <Settings captureSyncState={captureSyncState} onIntervalChange={setIntervalSeconds} />
-      default:          return <CapturePage onAddPhraseToNotes={addPhraseToNotes} />
-    }
+  function addPhraseToNotes(sentence) {
+    openTab('note', notebook.handleAddPhraseToNotes(sentence))
   }
 
   return (
-    <div className='app'>
-      <Sidebar activeTab={activeTab} onChange={changeActiveTab} />
-      <main className='content'>
-        {languageError && (
-          <div className="settings-storage-alert" role="alert">{t(`pages.settings.storage.${languageError}`)}</div>
+    <div className="app">
+      <Sidebar activeTab={tab} onChange={openTab} />
+      <main className="content">
+        <StorageAlerts readError={notebook.readError} retryRead={notebook.retryRead} />
+        {loadError && <div role="alert" className="settings-storage-alert">{t('navigation.loadError')}</div>}
+        {tab === 'logo' && <Page onAddPhraseToNotes={addPhraseToNotes} />}
+        {tab === 'directory' && <Page />}
+        {tab === 'settings' && <Page {...captureSync} />}
+        {tab === 'note' && !notebook.readError && (
+          <Page
+            notes={notebook.notes}
+            initialNoteId={noteId}
+            saveError={notebook.saveError}
+            onRetrySave={notebook.retrySave}
+            onImportNotes={notebook.acceptImportedNotes}
+            onCreateNote={notebook.handleCreateNote}
+            onUpdateNote={notebook.handleUpdateNote}
+            onReorderNote={notebook.handleReorderNote}
+            layoutDraft={layoutDraft}
+            onLayoutDraft={setLayoutDraft}
+          />
         )}
-        {settingsStorageStatus && (
-          <div className={`settings-storage-alert settings-storage-alert--${settingsStorageStatus}`} role="alert">
-            {t(`pages.settings.storage.${settingsStorageStatus}`)}
-          </div>
-        )}
-        {readError && <div role="alert" style={{ padding: 16, background: '#382a28', color: '#f2d3cf' }}><span>{t('pages.notes.readError')}</span> <button type="button" onClick={retryRead}>{t('pages.notes.retryRead')}</button></div>}
-        {renderPage()}
       </main>
     </div>
   )
 }
-
-export default App
