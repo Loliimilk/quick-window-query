@@ -16,12 +16,17 @@ function check(condition) {
 
 function pathParts(path) {
   const parts = path.replace(/\/$/, '').split('/')
-  check(parts.length <= 32 && parts.every(part => part && part !== '.' && part !== '..' && !/[\\:\x00-\x1f]/.test(part)))
+  check(parts.length <= 32)
+  for (const part of parts) {
+    check(part && part !== '.' && part !== '..' && !/[\\:]/.test(part))
+    for (const char of part) check(char >= ' ')
+  }
   return parts
 }
 
 function safeName(name) {
-  const clean = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().replace(/[. ]+$/, '').slice(0, 100)
+  const chars = Array.from(name, char => char < ' ' || /[<>:"/\\|?*]/.test(char) ? '_' : char)
+  const clean = chars.join('').trim().replace(/[. ]+$/, '').slice(0, 100)
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(clean) ? '_' + clean : clean || 'Untitled'
 }
 
@@ -177,7 +182,14 @@ export async function readNotesDrop(dataTransfer) {
 }
 
 const equal = (first, second) => JSON.stringify(first) === JSON.stringify(second)
-const noteContent = ({ id: _id, title: _title, createdAt: _created, updatedAt: _updated, ...note }) => note
+function noteContent(note) {
+  const content = { ...note }
+  delete content.id
+  delete content.title
+  delete content.createdAt
+  delete content.updatedAt
+  return content
+}
 const titleKey = title => title.toLocaleLowerCase()
 
 export function planNotesImport(input, notes, explorer, canvases, destination = null) {

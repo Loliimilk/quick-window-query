@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { setSelectedCompletion, startCompletion } from '@codemirror/autocomplete'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { setSelectedCompletion } from '@codemirror/autocomplete'
+import useMarkdownEditor from '../hooks/useMarkdownEditor.js'
+import useMarkdownMenu from '../hooks/useMarkdownMenu.js'
 import { getGrammarCategory } from '../../../grammar/categories.js'
 import { findLinkedNote, getNoteLinkTitle, getWikiTargets } from '../../../features/notes/wikiLinks.js'
-import { getEditableMarkdown } from '../../../features/notes/markdownTemplates.js'
 import { getNoteTitle } from '../../../features/notes/noteSelectors.js'
-import { createMarkdownEditor, toggleInlineMarkup } from '../editor/markdownLivePreview.js'
 import MarkdownActionMenu from './MarkdownActionMenu.jsx'
 
 function NoteSentenceText({ note, activeExplanationId, onHoverExplanation }) {
@@ -45,16 +45,9 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
   const [hoveredExplanationId, setHoveredExplanationId] = useState(null)
   const activeExplanationId = hoveredExplanationId
   const [clipboardError, setClipboardError] = useState(false)
-  const [markdownMenu, setMarkdownMenu] = useState(null)
   const [externalLink, setExternalLink] = useState(null)
   const externalLinkDialogRef = useRef(null)
   const externalLinkTitleId = useId()
-  const markdownMenuRef = useRef(null)
-  const editorHostRef = useRef(null)
-  const editorViewRef = useRef(null)
-  const pendingSelectionRef = useRef(null)
-  const suppressEditorChangeRef = useRef(false)
-  const markdown = getEditableMarkdown(note.text)
   const backlinks = useMemo(() => notes.filter(otherNote =>
     otherNote.id !== note.id
       && getWikiTargets(otherNote.text).some(target => findLinkedNote(target, notes)?.id === note.id)
@@ -74,106 +67,10 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
     ...canvasLinks.map(canvas => canvas.title)
   ])], [notes, note.id, canvasLinks])
   const title = note.phrase && !note.title?.trim() ? note.phrase : note.title ?? ''
-  const editorConfigRef = useRef({
-    markdown,
-    noteId: note.id,
-    onUpdateNote,
-    onOpenWikiLink: openWikiLink,
-    wikiTitles,
-    placeholderText: t('pages.notes.notePlaceholder'),
-    ariaLabel: t('pages.notes.noteText'),
-    codeCopyLabels: {
-      copy: t('pages.notes.copyCode'),
-      copied: t('pages.notes.codeCopied'),
-      failed: t('pages.notes.copyCodeFailed')
-    }
-  })
-
-  useLayoutEffect(() => {
-    editorConfigRef.current = {
-      markdown,
-      noteId: note.id,
-      onUpdateNote,
-      onOpenWikiLink: openWikiLink,
-      wikiTitles,
-      placeholderText: t('pages.notes.notePlaceholder'),
-      ariaLabel: t('pages.notes.noteText'),
-      codeCopyLabels: {
-        copy: t('pages.notes.copyCode'),
-        copied: t('pages.notes.codeCopied'),
-        failed: t('pages.notes.copyCodeFailed')
-      }
-    }
-  }, [markdown, note.id, onUpdateNote, openWikiLink, wikiTitles, t])
-
-  useLayoutEffect(() => {
-    const host = editorHostRef.current
-    if (!host) return undefined
-    const config = editorConfigRef.current
-    const view = createMarkdownEditor({
-      doc: config.markdown,
-      placeholderText: config.placeholderText,
-      ariaLabel: config.ariaLabel,
-      getCodeCopyLabels: () => editorConfigRef.current.codeCopyLabels,
-      onOpenWikiLink: (target, beside) => editorConfigRef.current.onOpenWikiLink(target, beside),
-      getWikiTitles: () => editorConfigRef.current.wikiTitles,
-      onChange: text => {
-        if (suppressEditorChangeRef.current) return
-        const current = editorConfigRef.current
-        current.onUpdateNote(current.noteId, { text })
-      }
-    })
-    host.append(view.dom)
-    editorViewRef.current = view
-    return () => {
-      editorViewRef.current = null
-      view.destroy()
-    }
-  }, [])
-
-  useLayoutEffect(() => {
-    const view = editorViewRef.current
-    if (!view) return
-    const currentText = view.state.doc.toString()
-    if (currentText !== markdown) {
-      suppressEditorChangeRef.current = true
-      view.dispatch({ changes: { from: 0, to: currentText.length, insert: markdown } })
-      suppressEditorChangeRef.current = false
-    }
-    const pending = pendingSelectionRef.current
-    if (pending) {
-      const limit = view.state.doc.length
-      const start = Number.isInteger(pending.start) ? Math.max(0, Math.min(pending.start, limit)) : 0
-      const end = Number.isInteger(pending.end) ? Math.max(start, Math.min(pending.end, limit)) : start
-      view.dispatch({
-        selection: {
-          anchor: start,
-          head: end
-        },
-        scrollIntoView: true
-      })
-      view.focus()
-      pendingSelectionRef.current = null
-    }
-  }, [markdown])
-
-  const restoreSelection = useCallback((start, end) => {
-    if (!Number.isInteger(start) || !Number.isInteger(end)) return
-    const safeStart = Math.max(0, start)
-    const safeEnd = Math.max(safeStart, end)
-    pendingSelectionRef.current = { start, end }
-    requestAnimationFrame(() => {
-      const view = editorViewRef.current
-      if (!view) return
-      const limit = view.state.doc.length
-      view.dispatch({
-        selection: { anchor: Math.min(safeStart, limit), head: Math.min(safeEnd, limit) },
-        scrollIntoView: true
-      })
-      view.focus()
-      pendingSelectionRef.current = null
-    })
-  }, [])
+  const { markdown, editorHostRef, editorViewRef, restoreSelection, formatInline, editMarkdown } =
+    useMarkdownEditor({ note, onUpdateNote, openWikiLink, wikiTitles, t })
+  const { markdownMenu, markdownMenuRef, openMarkdownMenu, closeMarkdownMenu } =
+    useMarkdownMenu(editorViewRef, restoreSelection)
 
   useLayoutEffect(() => {
     if (externalLink) externalLinkDialogRef.current.showModal()
@@ -201,85 +98,6 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
     externalLinkDialogRef.current.close()
     setExternalLink(null)
     restoreSelection(start + insert.length, start + insert.length)
-  }
-
-  useEffect(() => {
-    if (markdown !== (note.text ?? '')) onUpdateNote(note.id, { text: markdown })
-  }, [markdown, note.id, note.text, onUpdateNote])
-
-  useLayoutEffect(() => {
-    if (!markdownMenu || !markdownMenuRef.current) return
-    const bounds = markdownMenuRef.current.getBoundingClientRect()
-    const x = Math.max(8, Math.min(markdownMenu.x, window.innerWidth - bounds.width - 8))
-    const y = Math.max(8, Math.min(markdownMenu.y, window.innerHeight - bounds.height - 8))
-    if (x !== markdownMenu.x || y !== markdownMenu.y) setMarkdownMenu(value => ({ ...value, x, y }))
-    markdownMenuRef.current.focus({ preventScroll: true })
-  }, [markdownMenu])
-
-  useEffect(() => {
-    if (!markdownMenu) return undefined
-    const dismissOutside = event => {
-      if (!markdownMenuRef.current?.contains(event.target)) setMarkdownMenu(null)
-    }
-    const dismissOnKey = event => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        setMarkdownMenu(null)
-        restoreSelection(markdownMenu.start, markdownMenu.end)
-      }
-    }
-    const dismissOnViewportChange = () => setMarkdownMenu(null)
-    document.addEventListener('pointerdown', dismissOutside)
-    document.addEventListener('keydown', dismissOnKey)
-    document.addEventListener('scroll', dismissOnViewportChange, true)
-    window.addEventListener('resize', dismissOnViewportChange)
-    return () => {
-      document.removeEventListener('pointerdown', dismissOutside)
-      document.removeEventListener('keydown', dismissOnKey)
-      document.removeEventListener('scroll', dismissOnViewportChange, true)
-      window.removeEventListener('resize', dismissOnViewportChange)
-    }
-  }, [markdownMenu, restoreSelection])
-
-  const openMarkdownMenu = event => {
-    const inDocument = event.target.closest?.('.notes-editor-document')
-    const view = editorViewRef.current
-    const excluded = event.target.closest?.('.notes-document-header, .notes-source-material, .notes-editor-insights, .notes-backlinks, input, button, a, summary, select')
-    if (!inDocument || excluded || !view) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (!event.target.closest?.('.cm-editor')) {
-      const end = view.state.doc.length
-      view.dispatch({ selection: { anchor: end } })
-      view.focus()
-    } else {
-      const position = view.posAtCoords({ x: event.clientX, y: event.clientY })
-      const selection = view.state.selection.main
-      const validSelection = Number.isInteger(selection.from)
-        && Number.isInteger(selection.to)
-        && selection.from >= 0
-        && selection.to <= view.state.doc.length
-      const safePosition = Number.isInteger(position) && position >= 0 && position <= view.state.doc.length
-        ? position
-        : view.state.doc.length
-      const clickInsideSelection = validSelection
-        && !selection.empty
-        && Number.isInteger(position)
-        && position >= selection.from
-        && position <= selection.to
-      if (!clickInsideSelection) {
-        view.dispatch({ selection: { anchor: safePosition }, scrollIntoView: true })
-      }
-      view.focus()
-    }
-    const currentSelection = view.state.selection.main
-    const start = Number.isInteger(currentSelection.from) && currentSelection.from >= 0
-      ? currentSelection.from
-      : 0
-    const end = Number.isInteger(currentSelection.to) && currentSelection.to >= start
-      ? Math.min(currentSelection.to, view.state.doc.length)
-      : start
-    setMarkdownMenu({ x: event.clientX, y: event.clientY, start, end })
   }
 
   return (
@@ -380,33 +198,9 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
           onClipboardError={() => setClipboardError(true)}
           onRestoreSelection={restoreSelection}
           onExternalLink={setExternalLink}
-          onInlineFormat={(marker, start, end) => {
-            const view = editorViewRef.current
-            if (!view) return false
-            view.dispatch({ selection: { anchor: start, head: end } })
-            const handled = toggleInlineMarkup(view, marker)
-            view.focus()
-            return handled
-          }}
-          onEdit={(nextText, start, end = start) => {
-            const view = editorViewRef.current
-            if (!view) return
-            const current = view.state.doc.toString()
-            if (current !== markdown) return
-            let prefix = 0
-            while (prefix < current.length && prefix < nextText.length && current[prefix] === nextText[prefix]) prefix += 1
-            let suffix = 0
-            while (suffix < current.length - prefix && suffix < nextText.length - prefix
-              && current[current.length - suffix - 1] === nextText[nextText.length - suffix - 1]) suffix += 1
-            view.dispatch({
-              changes: { from: prefix, to: current.length - suffix, insert: nextText.slice(prefix, nextText.length - suffix) },
-              selection: { anchor: start, head: end },
-              scrollIntoView: true
-            })
-            view.focus()
-            if (nextText.slice(start - 2, start) === '[[') startCompletion(view)
-          }}
-          onClose={() => setMarkdownMenu(null)}
+          onInlineFormat={formatInline}
+          onEdit={editMarkdown}
+          onClose={closeMarkdownMenu}
           t={t}
         />
       )}

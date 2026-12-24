@@ -7,6 +7,25 @@ export function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value))
 }
 
+export function canvasBounds(nodes, padding = 0) {
+  if (!nodes.length) return { left: 0, top: 0, width: 1, height: 1 }
+
+  let left = Infinity
+  let top = Infinity
+  let right = -Infinity
+  let bottom = -Infinity
+  for (const node of nodes) {
+    left = Math.min(left, node.x)
+    top = Math.min(top, node.y)
+    right = Math.max(right, node.x + NODE_WIDTH)
+    bottom = Math.max(bottom, node.y + NODE_HEIGHT)
+  }
+  return {
+    left: left - padding, top: top - padding,
+    width: right - left + padding * 2, height: bottom - top + padding * 2
+  }
+}
+
 export function noteLabel(note, t) {
   const text = isEmptyMarkdownTemplate(note?.text) ? '' : note?.text?.trim()
   return note?.title?.trim() || note?.phrase || text?.split('\n')[0] || t('pages.notes.untitled')

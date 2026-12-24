@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createCanvasEdge, createCanvasNode, canvasScale } from '../../../features/notes/canvasStore.js'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createCanvasEdge, createCanvasNode } from '../../../features/notes/canvasStore.js'
 import { NOTE_DRAG_TYPE } from '../../../features/notes/noteConstants.js'
 import CanvasNode from './CanvasNode.jsx'
-import { clamp, findCanvasSpace, NODE_HEIGHT, NODE_WIDTH, noteLabel } from './canvasLayout.js'
+import { canvasBounds, findCanvasSpace, NODE_HEIGHT, NODE_WIDTH, noteLabel } from './canvasLayout.js'
+import ZoomControls from './ZoomControls.jsx'
+import useCanvasViewport from '../hooks/useCanvasViewport.js'
 
 function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selectedNoteId }) {
-  const viewportRef = useRef(null)
+  const { viewportRef, canvasPointAt, moveNode, panCanvas, zoomBy, fitCanvas } =
+    useCanvasViewport({ canvas, setCanvas, isSplit, selectedNoteId })
   const menuRef = useRef(null)
   const [selectedNodeId, setSelectedNodeId] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -15,25 +18,10 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
   const viewport = canvas.viewport
   const nodeById = useMemo(() => new Map(canvas.nodes.map(node => [node.id, node])), [canvas.nodes])
   const noteById = useMemo(() => new Map(notes.map(note => [note.id, note])), [notes])
-  const bounds = useMemo(() => {
-    if (!canvas.nodes.length) {
-      return { left: 0, top: 0, width: 1, height: 1 }
-    }
+  const bounds = useMemo(() => canvasBounds(canvas.nodes, 24), [canvas.nodes])
 
-    const left = Math.min(...canvas.nodes.map(node => node.x)) - 24
-    const top = Math.min(...canvas.nodes.map(node => node.y)) - 24
-    const right = Math.max(...canvas.nodes.map(node => node.x + NODE_WIDTH)) + 24
-    const bottom = Math.max(...canvas.nodes.map(node => node.y + NODE_HEIGHT)) + 24
-
-    return { left, top, width: right - left, height: bottom - top }
-  }, [canvas.nodes])
-
-  const updateCanvas = useCallback(update => {
-    setCanvas(current => update(current))
-  }, [setCanvas])
-
-  const removeNode = useCallback(id => {
-    updateCanvas(current => ({
+  const removeNode = id => {
+    setCanvas(current => ({
       ...current,
       nodes: current.nodes.filter(node => node.id !== id),
       edges: current.edges.filter(edge => edge.from !== id && edge.to !== id)
@@ -43,7 +31,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
       setConnectFrom(null)
       setConnecting(false)
     }
-  }, [connectFrom, updateCanvas])
+  }
 
   const handleKeyDown = event => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -74,14 +62,6 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
     return () => window.removeEventListener('pointerdown', closeMenu)
   }, [menuOpen])
 
-  const canvasPointAt = (clientX, clientY) => {
-    const rect = viewportRef.current.getBoundingClientRect()
-    return {
-      x: Math.round((clientX - rect.left - viewport.x) / viewport.scale),
-      y: Math.round((clientY - rect.top - viewport.y) / viewport.scale)
-    }
-  }
-
   const addNode = (type, options = {}) => {
     const viewportBox = viewportRef.current?.getBoundingClientRect()
     const center = viewportBox
@@ -108,7 +88,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
       return
     }
 
-    updateCanvas(current => {
+    setCanvas(current => {
       const position = options.position ?? findCanvasSpace(center, current.nodes)
       return { ...current, nodes: [...current.nodes, { ...node, ...position }] }
     })
@@ -135,7 +115,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
 
       if (!exists) {
         const edge = createCanvasEdge(connectFrom, id)
-        updateCanvas(current => ({ ...current, edges: [...current.edges, edge] }))
+        setCanvas(current => ({ ...current, edges: [...current.edges, edge] }))
       }
     }
 
@@ -152,163 +132,8 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
     event.preventDefault()
     event.currentTarget.closest('[data-canvas-node]').focus({ preventScroll: true })
     setSelectedNodeId(node.id)
-    const startX = event.clientX
-    const startY = event.clientY
-    const originX = node.x
-    const originY = node.y
-    const scale = viewport.scale
-
-    const move = moveEvent => {
-      const nextX = Math.round(originX + (moveEvent.clientX - startX) / scale)
-      const nextY = Math.round(originY + (moveEvent.clientY - startY) / scale)
-      updateCanvas(current => ({
-        ...current,
-        nodes: current.nodes.map(item => item.id === node.id ? { ...item, x: nextX, y: nextY } : item)
-      }))
-    }
-
-    const end = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', end)
-    }
-
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
+    moveNode(event, node)
   }
-
-  const panCanvas = event => {
-    if (event.button !== 0 || event.target.closest('.notes-canvas-node, .notes-canvas-zoom, .notes-canvas-edge-hit')) {
-      return
-    }
-
-    event.preventDefault()
-    const startX = event.clientX
-    const startY = event.clientY
-    const originX = viewport.x
-    const originY = viewport.y
-
-    const move = moveEvent => {
-      updateCanvas(current => ({
-        ...current,
-        viewport: {
-          ...current.viewport,
-          x: originX + moveEvent.clientX - startX,
-          y: originY + moveEvent.clientY - startY
-        }
-      }))
-    }
-
-    const end = () => {
-      window.removeEventListener('pointermove', move)
-      window.removeEventListener('pointerup', end)
-    }
-
-    window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', end)
-  }
-
-  const zoomAt = (scale, clientX, clientY) => {
-    const nextScale = clamp(scale, canvasScale.min, canvasScale.max)
-    const rect = viewportRef.current.getBoundingClientRect()
-    const pointX = clientX == null ? rect.width / 2 : clientX - rect.left
-    const pointY = clientY == null ? rect.height / 2 : clientY - rect.top
-    const ratio = nextScale / viewport.scale
-
-    updateCanvas(current => ({
-      ...current,
-      viewport: {
-        x: pointX - (pointX - current.viewport.x) * ratio,
-        y: pointY - (pointY - current.viewport.y) * ratio,
-        scale: nextScale
-      }
-    }))
-  }
-
-  useEffect(() => {
-    const element = viewportRef.current
-    if (!element) return undefined
-
-    const handleWheel = event => {
-      // Scrolling inside a card is for its content; Ctrl+wheel still zooms the canvas.
-      if (!event.ctrlKey && event.target.closest?.('.notes-canvas-node-body')) return
-
-      // Trackpad pinch arrives as a Ctrl+wheel event. Keep the browser from
-      // zooming the whole page and apply a smooth zoom to this canvas instead.
-      event.preventDefault()
-      const rect = element.getBoundingClientRect()
-      const pointX = event.clientX - rect.left
-      const pointY = event.clientY - rect.top
-      const factor = event.ctrlKey
-        ? Math.exp(-event.deltaY * 0.005)
-        : event.deltaY < 0 ? 1.08 : 0.92
-
-      updateCanvas(current => {
-        const currentViewport = current.viewport
-        const scale = clamp(currentViewport.scale * factor, canvasScale.min, canvasScale.max)
-        const ratio = scale / currentViewport.scale
-        return {
-          ...current,
-          viewport: {
-            x: pointX - (pointX - currentViewport.x) * ratio,
-            y: pointY - (pointY - currentViewport.y) * ratio,
-            scale
-          }
-        }
-      })
-    }
-
-    element.addEventListener('wheel', handleWheel, { passive: false })
-    return () => element.removeEventListener('wheel', handleWheel)
-  }, [updateCanvas])
-
-  const fitCanvas = useCallback((focusNoteId = null) => {
-    const rect = viewportRef.current?.getBoundingClientRect()
-    if (!rect || !canvas.nodes.length) {
-      updateCanvas(current => ({ ...current, viewport: { x: 0, y: 0, scale: 1 } }))
-      return
-    }
-
-    const focusedNode = focusNoteId
-      ? canvas.nodes.find(node => node.type === 'note' && node.noteId === focusNoteId)
-      : null
-    const focusedIds = new Set(focusedNode ? [focusedNode.id] : [])
-
-    if (focusedNode) {
-      for (const edge of canvas.edges) {
-        if (edge.from === focusedNode.id) focusedIds.add(edge.to)
-        if (edge.to === focusedNode.id) focusedIds.add(edge.from)
-      }
-    }
-
-    const visibleNodes = focusedNode
-      ? canvas.nodes.filter(node => focusedIds.has(node.id))
-      : canvas.nodes
-    const left = Math.min(...visibleNodes.map(node => node.x))
-    const top = Math.min(...visibleNodes.map(node => node.y))
-    const right = Math.max(...visibleNodes.map(node => node.x + NODE_WIDTH))
-    const bottom = Math.max(...visibleNodes.map(node => node.y + NODE_HEIGHT))
-    const contentWidth = Math.max(1, right - left)
-    const contentHeight = Math.max(1, bottom - top)
-    const scale = clamp(Math.min((rect.width - 72) / contentWidth, (rect.height - 72) / contentHeight), 0.55, 1.15)
-
-    updateCanvas(current => ({
-      ...current,
-      viewport: {
-        x: (rect.width - contentWidth * scale) / 2 - left * scale,
-        y: (rect.height - contentHeight * scale) / 2 - top * scale,
-        scale
-      }
-    }))
-  }, [canvas.edges, canvas.nodes, updateCanvas])
-
-  const wasSplit = useRef(false)
-
-  useEffect(() => {
-    if (isSplit || wasSplit.current) {
-      fitCanvas(isSplit ? selectedNoteId : null)
-    }
-    wasSplit.current = isSplit
-  }, [fitCanvas, isSplit, selectedNoteId])
 
   const handleDrop = event => {
     event.preventDefault()
@@ -427,7 +252,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
 
                 return (
                   <g key={edge.id}>
-                    <path className="notes-canvas-edge-hit" d={path} onClick={() => updateCanvas(current => ({ ...current, edges: current.edges.filter(item => item.id !== edge.id) }))} />
+                    <path className="notes-canvas-edge-hit" d={path} onClick={() => setCanvas(current => ({ ...current, edges: current.edges.filter(item => item.id !== edge.id) }))} />
                     <path className="notes-canvas-edge" d={path} />
                   </g>
                 )
@@ -450,7 +275,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
                 onOpenNote(id)
                 setSelectedNodeId(node.id)
               }}
-              onChangeText={(id, text) => updateCanvas(current => ({
+              onChangeText={(id, text) => setCanvas(current => ({
                 ...current,
                 nodes: current.nodes.map(item => item.id === id ? { ...item, text } : item)
               }))}
@@ -466,21 +291,8 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
           </div>
         )}
 
-        <div className="notes-canvas-zoom">
-          <button type="button" aria-label={t('pages.notes.zoomOut')} onClick={() => zoomAt(viewport.scale / 1.15)}>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12" /></svg>
-          </button>
-          <button type="button" className="notes-canvas-zoom-value" title={t('pages.notes.resetZoom')} onClick={() => zoomAt(1)}>
-            {Math.round(viewport.scale * 100)}%
-          </button>
-          <button type="button" aria-label={t('pages.notes.zoomIn')} onClick={() => zoomAt(viewport.scale * 1.15)}>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
-          </button>
-          <span className="notes-zoom-divider" aria-hidden="true" />
-          <button type="button" className="notes-canvas-fit" title={t('pages.notes.fitCanvas')} aria-label={t('pages.notes.fitCanvas')} onClick={fitCanvas}>
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 3H3v4m10-4h4v4M3 13v4h4m10-4v4h-4" /></svg>
-          </button>
-        </div>
+        <ZoomControls scale={viewport.scale} onZoom={zoomBy} onReset={() => zoomBy()}
+          onFit={() => fitCanvas()} label={t('pages.notes.canvasMode')} t={t} />
       </div>
     </section>
   )

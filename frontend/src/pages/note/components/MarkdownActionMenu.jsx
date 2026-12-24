@@ -38,7 +38,6 @@ function ContextMenuIcon({ name }) {
 export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onClipboardError, onEdit, onInlineFormat, onExternalLink, onClose, t }) {
   const [openSubmenu, setOpenSubmenu] = useState(null)
   const [expandedRow, setExpandedRow] = useState(null)
-  const [expandedRowLayout, setExpandedRowLayout] = useState(null)
   const focusFirstOnOpen = useRef(false)
   const focusParentOnClose = useRef(null)
   const expandedRowTimer = useRef(null)
@@ -77,7 +76,12 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
       return
     }
     const rowStyle = window.getComputedStyle(row)
+    const bounds = row.getBoundingClientRect()
+    const width = Math.min(bounds.width + label.scrollWidth - label.clientWidth + 2, Math.max(32, window.innerWidth - 16))
+    const left = Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))
+    const top = Math.max(8, Math.min(bounds.top, window.innerHeight - bounds.height - 8))
     setExpandedRow({
+      layout: { left, top, width },
       row,
       label: label.textContent,
       icon,
@@ -92,36 +96,6 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     window.clearTimeout(expandedRowTimer.current)
     expandedRowTimer.current = window.setTimeout(() => setExpandedRow(null), 100)
   }
-
-  useLayoutEffect(() => {
-    if (!expandedRow?.row?.isConnected) {
-      setExpandedRowLayout(null)
-      return
-    }
-    const rowBounds = expandedRow.row.getBoundingClientRect()
-    const label = expandedRow.row.children[1]
-    if (!label) return
-    const labelStyle = window.getComputedStyle(label)
-    const measure = document.createElement('span')
-    measure.textContent = expandedRow.label
-    Object.assign(measure.style, {
-      position: 'fixed',
-      display: 'block',
-      visibility: 'hidden',
-      width: 'max-content',
-      whiteSpace: 'nowrap',
-      font: labelStyle.font,
-      letterSpacing: labelStyle.letterSpacing
-    })
-    document.body.appendChild(measure)
-    const naturalTextWidth = measure.getBoundingClientRect().width
-    measure.remove()
-    const widthNeeded = rowBounds.width + Math.max(0, naturalTextWidth - label.clientWidth) + 2
-    const width = Math.min(widthNeeded, Math.max(32, window.innerWidth - 16))
-    const left = Math.max(8, Math.min(rowBounds.left, window.innerWidth - width - 8))
-    const top = Math.max(8, Math.min(rowBounds.top, window.innerHeight - rowBounds.height - 8))
-    setExpandedRowLayout({ left, top, width })
-  }, [expandedRow])
 
   useLayoutEffect(() => () => window.clearTimeout(expandedRowTimer.current), [])
 
@@ -409,14 +383,14 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
         </div>,
         document.body
       )}
-      {expandedRow && expandedRowLayout && createPortal(
+      {expandedRow && createPortal(
         <button
           type="button"
           className={'notes-context-row notes-context-row-expanded' + (expandedRow.hasChevron ? ' has-chevron' : '')}
           aria-hidden="true"
           tabIndex={-1}
           style={{
-            ...expandedRowLayout,
+            ...expandedRow.layout,
             font: expandedRow.font,
             lineHeight: expandedRow.lineHeight,
             letterSpacing: expandedRow.letterSpacing

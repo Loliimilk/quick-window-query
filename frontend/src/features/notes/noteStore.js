@@ -45,7 +45,7 @@ function normalizePart(part) {
 
 function phraseLanguage(phrase) {
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase)) return 'ja'
-  if (/[a-z]/i.test(phrase) && !/\p{L}/u.test(phrase.replace(/[\x00-\x7f]/g, ''))) return 'en'
+  if (/[a-z]/i.test(phrase) && !/\p{L}/u.test(phrase.replace(/\p{ASCII}/gu, ''))) return 'en'
   return null
 }
 
