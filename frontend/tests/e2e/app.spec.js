@@ -162,6 +162,39 @@ test('download stays disabled until retry confirms enough free space', async ({ 
   await expect(alert).toHaveCount(0)
 })
 
+test('model download can be cancelled at zero progress and reports a later disk shortage', async ({ page }) => {
+  const actions = []
+  let state = {}
+  await page.route('**/api/llm/models', route => {
+    if (route.request().method() === 'POST') {
+      const { action, model } = route.request().postDataJSON()
+      actions.push([action, model])
+      if (action === 'cancel') state = { job: 'cancelled' }
+      else if (actions.length === 1) state = { job: 'downloading', progress: 0 }
+      else state = { job: 'failed', error_status: 507 }
+      return route.fulfill({ json: { ok: true } })
+    }
+    const models = inventory.models.map(item => item.id === 'llama3.1' ? { ...item, ...state } : item)
+    return route.fulfill({ json: { ...inventory, models } })
+  })
+  await page.goto('/')
+  await page.locator('#buttonsettings').click()
+  const start = async () => {
+    await page.locator('.settings-model-action.is-download').first().click()
+    await page.locator('.settings-model-confirm-action').click()
+  }
+  await start()
+  const cancel = page.locator('.settings-model-action.is-progress')
+  await cancel.click()
+  await expect(cancel).toHaveCount(0)
+  expect(actions).toEqual([['download', 'llama3.1'], ['cancel', 'llama3.1']])
+  const error = page.locator('.settings-inline-error')
+  await expect(error).toHaveCount(0)
+  await start()
+  await expect(error).toContainText(/disk|диске/i)
+  await expect(cancel).toHaveCount(0)
+})
+
 test('retry saves the draft without overwriting a note added in another tab', async ({ page, context }) => {
   await page.goto('/')
   await page.locator('#buttonnote').click()

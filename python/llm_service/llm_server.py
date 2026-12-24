@@ -3,16 +3,10 @@
 import json
 import os
 import ctypes
-import logging
-import shutil
 from contextlib import asynccontextmanager
-from http.client import HTTPException as HTTPClientException
 from functools import lru_cache
 from pathlib import Path
-from socket import SHUT_RDWR
-from threading import Event, Lock, Thread
-from urllib.request import Request, urlopen
-from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
@@ -20,33 +14,14 @@ from fastapi import Request as HTTPRequest
 from pydantic import BaseModel, Field
 
 if __package__:
+    from .model_downloads import DownloadManager
     from .translation_queue import TranslationQueue
 else:
+    from model_downloads import DownloadManager
     from translation_queue import TranslationQueue
 
 
 MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
-logger = logging.getLogger(__name__)
-
-
-def cleanup_stale_model_downloads():
-    if not MODELS_DIR.is_dir():
-        return
-    for partial in MODELS_DIR.glob("qwq-model-*.part"):
-        try:
-            partial.unlink()
-        except OSError as error:
-            logger.warning("Could not remove stale model download file %s: %s", partial.name, error)
-
-
-@asynccontextmanager
-async def lifespan(_app):
-    cleanup_stale_model_downloads()
-    yield
-
-
-app = FastAPI(title="QwQ local translation", lifespan=lifespan)
-translations = TranslationQueue()
 MODEL_FILES = {
     "qwen2.5": "qwen2.5.gguf",
     "llama3.1": "llama3.1.gguf",
@@ -57,14 +32,22 @@ MODEL_SOURCES = {
     "llama3.1": "Meta-Llama-3.1-8B-Instruct",
     "gemma2": "gemma-2-9b-it",
 }
-MODEL_EXPECTED_BYTES = {"qwen2.5": 4_680_000_000, "llama3.1": 4_920_000_000, "gemma2": 5_760_000_000}
-DOWNLOAD_FREE_SPACE_RESERVE = 512 * 1024**2
-model_jobs = {}
-model_download_progress = {}
-model_download_cancellations = {}
-model_download_reservations = {}
-model_download_responses = {}
-jobs_lock = Lock()
+MODEL_EXPECTED_BYTES = {"qwen2.5": 4_683_074_240, "llama3.1": 4_920_739_232, "gemma2": 5_761_057_728}
+model_file_locks = {name: Lock() for name in MODEL_FILES}
+downloads = DownloadManager(MODELS_DIR, MODEL_FILES, MODEL_SOURCES, MODEL_EXPECTED_BYTES, model_file_locks)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    downloads.cleanup()
+    try:
+        yield
+    finally:
+        await downloads.shutdown()
+
+
+app = FastAPI(title="QwQ local translation", lifespan=lifespan)
+translations = TranslationQueue()
 
 SYSTEM_PROMPT = (
     "Translate the supplied text naturally into the language with BCP-47 code {target_language}. "
@@ -74,7 +57,6 @@ SYSTEM_PROMPT = (
     "Do not add facts that are absent from the source."
 )
 model_lock = Lock()
-model_file_locks = {name: Lock() for name in MODEL_FILES}
 loaded_model = None
 
 
@@ -92,25 +74,9 @@ def health():
 
 @app.get("/models")
 def list_models():
-    with jobs_lock:
-        jobs = model_jobs.copy()
-        progress = model_download_progress.copy()
-    models = [
-        {
-            "id": model_name,
-            "available": (MODELS_DIR / filename).is_file(),
-            "job": jobs.get(model_name),
-            "progress": progress.get(model_name),
-        }
-        for model_name, filename in MODEL_FILES.items()
-    ]
-    default_model = next((model["id"] for model in models if model["available"]), None)
-    with jobs_lock:
-        reserved = sum(model_download_reservations.values())
-    free = shutil.disk_usage(MODELS_DIR if MODELS_DIR.exists() else MODELS_DIR.parent).free
-    return {"models": models, "default_model": default_model, "accelerated_gpus": list_offload_devices(),
-            "free_bytes": max(0, free - reserved), "storage_drive": MODELS_DIR.drive,
-            "required_bytes": {name: size + DOWNLOAD_FREE_SPACE_RESERVE for name, size in MODEL_EXPECTED_BYTES.items()}}
+    inventory = downloads.inventory()
+    inventory["accelerated_gpus"] = list_offload_devices()
+    return inventory
 
 
 @lru_cache(maxsize=1)
@@ -165,158 +131,9 @@ class ModelAction(BaseModel):
     action: Literal["download", "delete", "cancel"]
 
 
-def interrupt_download_response(response):
-    raw_socket = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
-    if raw_socket is None:
-        return
-    try:
-        raw_socket.shutdown(SHUT_RDWR)
-    except (AttributeError, OSError):
-        pass
-
-
-def download_model(model, destination, cancel_event):
-    temporary = None
-    status = None
-    try:
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        name = MODEL_SOURCES[model]
-        url = f"https://huggingface.co/bartowski/{name}-GGUF/resolve/main/{name}-Q4_K_M.gguf"
-        with urlopen(url, timeout=30) as response:
-            with jobs_lock:
-                if cancel_event.is_set():
-                    raise InterruptedError("Model download cancelled")
-                model_download_responses[model] = response
-            try:
-                with NamedTemporaryFile(dir=MODELS_DIR, prefix="qwq-model-", suffix=".part", delete=False) as output:
-                    temporary = Path(output.name)
-                    if cancel_event.is_set():
-                        raise InterruptedError("Model download cancelled")
-                    header = response.read(4)
-                    if cancel_event.is_set():
-                        raise InterruptedError("Model download cancelled")
-                    if header != b"GGUF":
-                        raise ValueError("Invalid GGUF header")
-                    output.write(header)
-                    content_length = response.headers.get("Content-Length")
-                    total_bytes = int(content_length) if content_length and int(content_length) > 0 else None
-                    if total_bytes and shutil.disk_usage(MODELS_DIR).free < total_bytes + DOWNLOAD_FREE_SPACE_RESERVE:
-                        raise OSError("Not enough free disk space")
-                    while True:
-                        if cancel_event.is_set():
-                            raise InterruptedError("Model download cancelled")
-                        chunk = response.read(1024 * 1024)
-                        if cancel_event.is_set():
-                            raise InterruptedError("Model download cancelled")
-                        if not chunk:
-                            break
-                        output.write(chunk)
-                        if output.tell() > MODEL_EXPECTED_BYTES[model] * 1.25:
-                            raise ValueError("Downloaded model exceeded the expected size")
-                        if total_bytes:
-                            with jobs_lock:
-                                model_download_progress[model] = min(100, output.tell() * 100 / total_bytes)
-                    if total_bytes and output.tell() != total_bytes:
-                        raise ValueError("Incomplete download")
-                    if output.tell() < MODEL_EXPECTED_BYTES[model] * 0.9:
-                        raise ValueError("Downloaded model is smaller than expected")
-            finally:
-                with jobs_lock:
-                    if model_download_responses.get(model) is response:
-                        model_download_responses.pop(model, None)
-        with model_file_locks[model]:
-            if cancel_event.is_set():
-                raise InterruptedError("Model download cancelled")
-            if not destination.exists():
-                temporary.replace(destination)
-    except InterruptedError:
-        status = "cancelled"
-    except (HTTPClientException, OSError, ValueError):
-        status = "cancelled" if cancel_event.is_set() else "failed"
-    finally:
-        try:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
-        finally:
-            with jobs_lock:
-                model_jobs[model] = status
-                model_download_progress.pop(model, None)
-                model_download_cancellations.pop(model, None)
-                model_download_reservations.pop(model, None)
-                model_download_responses.pop(model, None)
-
-
-def check_model_download_source(model):
-    name = MODEL_SOURCES[model]
-    url = f"https://huggingface.co/bartowski/{name}-GGUF/resolve/main/{name}-Q4_K_M.gguf"
-    try:
-        with urlopen(Request(url, method="HEAD"), timeout=12) as response:
-            if response.status < 200 or response.status >= 400:
-                raise HTTPException(503, "Model download source is unavailable.")
-            content_length = response.headers.get("Content-Length")
-            if content_length:
-                size = int(content_length)
-                expected = MODEL_EXPECTED_BYTES[model]
-                if size < expected * 0.9 or size > expected * 1.25:
-                    raise HTTPException(502, "Model download source returned an unexpected file size.")
-    except HTTPException:
-        raise
-    except (OSError, ValueError) as error:
-        raise HTTPException(503, "Could not reach the model download source.") from error
-
-
 @app.post("/models")
-def manage_model(request: ModelAction):
-    model = request.model
-    destination = MODELS_DIR / MODEL_FILES[model]
-    if request.action == "cancel":
-        with jobs_lock:
-            cancel_event = model_download_cancellations.get(model)
-            current_job = model_jobs.get(model)
-            if current_job not in ("downloading", "cancelling") or cancel_event is None:
-                raise HTTPException(409, "No model download is running.")
-            model_jobs[model] = "cancelling"
-            cancel_event.set()
-            response = model_download_responses.get(model)
-        if response is not None:
-            interrupt_download_response(response)
-        return {"ok": True}
-
-    if request.action == "download" and not destination.is_file():
-        MODELS_DIR.mkdir(parents=True, exist_ok=True)
-        required = MODEL_EXPECTED_BYTES[model] + DOWNLOAD_FREE_SPACE_RESERVE
-        if shutil.disk_usage(MODELS_DIR).free < required:
-            raise HTTPException(507, "Not enough free disk space for the model download.")
-        check_model_download_source(model)
-    with jobs_lock:
-        current_job = model_jobs.get(model)
-        if current_job in ("downloading", "cancelling"):
-            raise HTTPException(409, "Model download is already running.")
-        if request.action == "download":
-            if not destination.is_file():
-                MODELS_DIR.mkdir(parents=True, exist_ok=True)
-                required = MODEL_EXPECTED_BYTES[model] + DOWNLOAD_FREE_SPACE_RESERVE
-                active_reservations = sum(model_download_reservations.values())
-                if shutil.disk_usage(MODELS_DIR).free < required + active_reservations:
-                    raise HTTPException(507, "Not enough free disk space for the model download.")
-                cancel_event = Event()
-                model_download_cancellations[model] = cancel_event
-                model_download_reservations[model] = required
-                model_jobs[model] = "downloading"
-                model_download_progress[model] = 0
-                Thread(target=download_model, args=(model, destination, cancel_event), daemon=True).start()
-            return {"ok": True}
-
-        file_lock = model_file_locks[model]
-        if not file_lock.acquire(blocking=False):
-            raise HTTPException(409, "Model in use. Try again after translation finishes.")
-        try:
-            destination.unlink(missing_ok=True)
-        except OSError as error:
-            raise HTTPException(409, "Could not delete the model file.") from error
-        finally:
-            file_lock.release()
-        model_jobs.pop(model, None)
+async def manage_model(request: ModelAction):
+    await downloads.manage(request.model, request.action)
     return {"ok": True}
 
 

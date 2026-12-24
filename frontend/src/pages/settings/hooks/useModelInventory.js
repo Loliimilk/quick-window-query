@@ -20,6 +20,7 @@ export default function useModelInventory(onModelsLoaded) {
   const [modelRevision, setModelRevision] = useState(0)
   const [pendingModel, setPendingModel] = useState(null)
   const [modelActionError, setModelActionError] = useState(false)
+  const [downloadError, setDownloadError] = useState(null)
   const inventoryRetryMs = useRef(1500)
 
   useEffect(() => {
@@ -34,6 +35,8 @@ export default function useModelInventory(onModelsLoaded) {
         writeModelCache(inventory.models)
         const available = inventory.models.filter(model => model.available).map(model => model.id)
         const jobs = Object.fromEntries(inventory.models.map(model => [model.id, model.job]))
+        const failed = inventory.models.find(model => model.job === 'failed' && model.error_status)
+        setDownloadError(failed ? actionError('download', failed.error_status) : null)
         setModelProgress(Object.fromEntries(inventory.models.map(model => [model.id, model.progress])))
         setModelJobs(jobs)
         if (Object.values(jobs).some(job => job === 'downloading' || job === 'cancelling')) {
@@ -55,6 +58,7 @@ export default function useModelInventory(onModelsLoaded) {
 
   const manageModel = async (model, action) => {
     setModelActionError(false)
+    setDownloadError(null)
     setPendingModel(model.value)
     if (action === 'download') {
       setModelJobs(current => ({ ...current, [model.value]: 'checking' }))
@@ -77,5 +81,8 @@ export default function useModelInventory(onModelsLoaded) {
     }
   }
 
-  return { installedModels, inventoryError, modelJobs, modelProgress, pendingModel, modelActionError, manageModel }
+  return {
+    installedModels, inventoryError, modelJobs, modelProgress, pendingModel,
+    modelActionError: modelActionError || downloadError, manageModel
+  }
 }
