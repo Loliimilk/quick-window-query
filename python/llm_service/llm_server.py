@@ -3,9 +3,13 @@
 import json
 import os
 import ctypes
+import logging
 import shutil
+from contextlib import asynccontextmanager
+from http.client import HTTPException as HTTPClientException
 from functools import lru_cache
 from pathlib import Path
+from socket import SHUT_RDWR
 from threading import Event, Lock, Thread
 from urllib.request import Request, urlopen
 from tempfile import NamedTemporaryFile
@@ -16,8 +20,27 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 
-app = FastAPI(title="QwQ local translation")
 MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+logger = logging.getLogger(__name__)
+
+
+def cleanup_stale_model_downloads():
+    if not MODELS_DIR.is_dir():
+        return
+    for partial in MODELS_DIR.glob("qwq-model-*.part"):
+        try:
+            partial.unlink()
+        except OSError as error:
+            logger.warning("Could not remove stale model download file %s: %s", partial.name, error)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    cleanup_stale_model_downloads()
+    yield
+
+
+app = FastAPI(title="QwQ local translation", lifespan=lifespan)
 MODEL_FILES = {
     "qwen2.5": "qwen2.5.gguf",
     "llama3.1": "llama3.1.gguf",
@@ -34,6 +57,7 @@ model_jobs = {}
 model_download_progress = {}
 model_download_cancellations = {}
 model_download_reservations = {}
+model_download_responses = {}
 jobs_lock = Lock()
 
 SYSTEM_PROMPT = (
@@ -143,6 +167,16 @@ class ModelAction(BaseModel):
     action: Literal["download", "delete", "cancel"]
 
 
+def interrupt_download_response(response):
+    raw_socket = getattr(getattr(getattr(response, "fp", None), "raw", None), "_sock", None)
+    if raw_socket is None:
+        return
+    try:
+        raw_socket.shutdown(SHUT_RDWR)
+    except (AttributeError, OSError):
+        pass
+
+
 def download_model(model, destination, cancel_event):
     temporary = None
     status = None
@@ -151,29 +185,47 @@ def download_model(model, destination, cancel_event):
         name = MODEL_SOURCES[model]
         url = f"https://huggingface.co/bartowski/{name}-GGUF/resolve/main/{name}-Q4_K_M.gguf"
         with urlopen(url, timeout=30) as response:
-            with NamedTemporaryFile(dir=MODELS_DIR, suffix=".part", delete=False) as output:
-                temporary = Path(output.name)
-                header = response.read(4)
-                if header != b"GGUF":
-                    raise ValueError("Invalid GGUF header")
-                output.write(header)
-                content_length = response.headers.get("Content-Length")
-                total_bytes = int(content_length) if content_length and int(content_length) > 0 else None
-                if total_bytes and shutil.disk_usage(MODELS_DIR).free < total_bytes + DOWNLOAD_FREE_SPACE_RESERVE:
-                    raise OSError("Not enough free disk space")
-                while chunk := response.read(1024 * 1024):
+            with jobs_lock:
+                if cancel_event.is_set():
+                    raise InterruptedError("Model download cancelled")
+                model_download_responses[model] = response
+            try:
+                with NamedTemporaryFile(dir=MODELS_DIR, prefix="qwq-model-", suffix=".part", delete=False) as output:
+                    temporary = Path(output.name)
                     if cancel_event.is_set():
                         raise InterruptedError("Model download cancelled")
-                    output.write(chunk)
-                    if output.tell() > MODEL_EXPECTED_BYTES[model] * 1.25:
-                        raise ValueError("Downloaded model exceeded the expected size")
-                    if total_bytes:
-                        with jobs_lock:
-                            model_download_progress[model] = min(100, output.tell() * 100 / total_bytes)
-                if total_bytes and output.tell() != total_bytes:
-                    raise ValueError("Incomplete download")
-                if output.tell() < MODEL_EXPECTED_BYTES[model] * 0.9:
-                    raise ValueError("Downloaded model is smaller than expected")
+                    header = response.read(4)
+                    if cancel_event.is_set():
+                        raise InterruptedError("Model download cancelled")
+                    if header != b"GGUF":
+                        raise ValueError("Invalid GGUF header")
+                    output.write(header)
+                    content_length = response.headers.get("Content-Length")
+                    total_bytes = int(content_length) if content_length and int(content_length) > 0 else None
+                    if total_bytes and shutil.disk_usage(MODELS_DIR).free < total_bytes + DOWNLOAD_FREE_SPACE_RESERVE:
+                        raise OSError("Not enough free disk space")
+                    while True:
+                        if cancel_event.is_set():
+                            raise InterruptedError("Model download cancelled")
+                        chunk = response.read(1024 * 1024)
+                        if cancel_event.is_set():
+                            raise InterruptedError("Model download cancelled")
+                        if not chunk:
+                            break
+                        output.write(chunk)
+                        if output.tell() > MODEL_EXPECTED_BYTES[model] * 1.25:
+                            raise ValueError("Downloaded model exceeded the expected size")
+                        if total_bytes:
+                            with jobs_lock:
+                                model_download_progress[model] = min(100, output.tell() * 100 / total_bytes)
+                    if total_bytes and output.tell() != total_bytes:
+                        raise ValueError("Incomplete download")
+                    if output.tell() < MODEL_EXPECTED_BYTES[model] * 0.9:
+                        raise ValueError("Downloaded model is smaller than expected")
+            finally:
+                with jobs_lock:
+                    if model_download_responses.get(model) is response:
+                        model_download_responses.pop(model, None)
         with model_lock:
             if cancel_event.is_set():
                 raise InterruptedError("Model download cancelled")
@@ -181,8 +233,8 @@ def download_model(model, destination, cancel_event):
                 temporary.replace(destination)
     except InterruptedError:
         status = "cancelled"
-    except (OSError, ValueError):
-        status = "failed"
+    except (HTTPClientException, OSError, ValueError):
+        status = "cancelled" if cancel_event.is_set() else "failed"
     finally:
         try:
             if temporary is not None:
@@ -193,6 +245,7 @@ def download_model(model, destination, cancel_event):
                 model_download_progress.pop(model, None)
                 model_download_cancellations.pop(model, None)
                 model_download_reservations.pop(model, None)
+                model_download_responses.pop(model, None)
 
 
 def check_model_download_source(model):
@@ -218,6 +271,19 @@ def check_model_download_source(model):
 def manage_model(request: ModelAction):
     model = request.model
     destination = MODELS_DIR / MODEL_FILES[model]
+    if request.action == "cancel":
+        with jobs_lock:
+            cancel_event = model_download_cancellations.get(model)
+            current_job = model_jobs.get(model)
+            if current_job not in ("downloading", "cancelling") or cancel_event is None:
+                raise HTTPException(409, "No model download is running.")
+            model_jobs[model] = "cancelling"
+            cancel_event.set()
+            response = model_download_responses.get(model)
+        if response is not None:
+            interrupt_download_response(response)
+        return {"ok": True}
+
     if request.action == "download" and not destination.is_file():
         MODELS_DIR.mkdir(parents=True, exist_ok=True)
         required = MODEL_EXPECTED_BYTES[model] + DOWNLOAD_FREE_SPACE_RESERVE
@@ -226,13 +292,6 @@ def manage_model(request: ModelAction):
         check_model_download_source(model)
     with jobs_lock:
         current_job = model_jobs.get(model)
-        if request.action == "cancel":
-            cancel_event = model_download_cancellations.get(model)
-            if current_job not in ("downloading", "cancelling") or cancel_event is None:
-                raise HTTPException(409, "No model download is running.")
-            model_jobs[model] = "cancelling"
-            cancel_event.set()
-            return {"ok": True}
         if current_job in ("downloading", "cancelling"):
             raise HTTPException(409, "Model download is already running.")
         if request.action == "download":
