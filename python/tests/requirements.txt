@@ -1,8 +1,4 @@
 # Inference and OCR engines are mocked by the service tests.
-fastapi>=0.115,<1
-httpx==0.28.1
-Pillow>=10,<13
-pydantic>=2.9,<3
+-r requirements-api.txt
 PyQt5==5.15.11
 requests>=2.31,<3
-uvicorn>=0.23,<1

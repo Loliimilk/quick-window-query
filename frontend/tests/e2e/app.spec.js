@@ -1,29 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { checkPage, inventory, isolateServices } from './fixtures.js'
 
-const inventory = {
-  models: [
-    { id: 'qwen2.5', available: true },
-    { id: 'llama3.1', available: false },
-    { id: 'gemma2', available: false },
-  ],
-  required_bytes: { 'llama3.1': 8 * 1024 ** 3 },
-  free_bytes: 10 * 1024 ** 3,
-}
-
-test.beforeEach(async ({ context }) => {
-  // Keep the browser isolated from screen capture, model downloads and inference.
-  await context.route(url => url.pathname.startsWith('/api/'), route => {
-    const path = new URL(route.request().url()).pathname
-    if (path === '/api/ocr-result') return route.fulfill({ status: 204 })
-    if (path === '/api/llm/models') return route.fulfill({ json: inventory })
-    return route.fulfill({ json: { active: false, processing: false } })
-  })
-})
-
-test.afterEach(async ({ page }) => {
-  expect((await page.pageErrors()).map(error => error.message)).toEqual([])
-  await expect(page.locator('vite-error-overlay')).toHaveCount(0)
-})
+test.beforeEach(isolateServices)
+test.afterEach(checkPage)
 
 test('capture assets survive reload and all sections open', async ({ page }) => {
   await page.goto('/')

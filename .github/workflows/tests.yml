@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   frontend:
-    name: Frontend and browser
+    name: Frontend, browser and integration
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -35,6 +35,19 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+        env:
+          QWQ_TEST_BROWSER: chromium
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: python/tests/requirements-api.txt
+      - run: python -m pip install -r ../python/tests/requirements-api.txt
+      - run: npm run test:integration
         env:
           QWQ_TEST_BROWSER: chromium
 
@@ -68,9 +81,34 @@ jobs:
         with:
           python-version: '3.14'
           cache: pip
-          cache-dependency-path: python/tests/requirements.txt
+          cache-dependency-path: python/tests/requirements*.txt
       - run: python -m pip install -r python/tests/requirements.txt
       - run: python -X faulthandler -m unittest discover -s python/tests -v
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONUTF8: '1'
+
+  ocr:
+    name: OCR images (EasyOCR, CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            python/tests/requirements-api.txt
+            .github/workflows/tests.yml
+      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
+      - run: python -m pip install -r python/tests/requirements-api.txt easyocr==1.7.2
+      - uses: actions/cache@v5
+        with:
+          path: ~/.EasyOCR/model
+          key: easyocr-1.7.2-craft-en-ru
+      - run: python -m unittest python.tests.ocr_images -v
+        env:
+          QWQ_OCR_ENGINE: easyocr
