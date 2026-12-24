@@ -71,6 +71,7 @@ export default function Settings({ captureSyncState, onIntervalChange }) {
       </div>
       {modelActionConfirmation && (
         <ModelActionDialog
+          key={`${modelActionConfirmation.action}:${modelActionConfirmation.model.value}`}
           locale={i18n.language}
           model={modelActionConfirmation.model}
           action={modelActionConfirmation.action}
