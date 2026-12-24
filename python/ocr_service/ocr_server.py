@@ -13,8 +13,13 @@ from time import perf_counter
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi.responses import JSONResponse
+
+if __package__:
+    from .windows_text import merge_readings
+else:
+    from windows_text import merge_readings
 
 logger = logging.getLogger(__name__)
 request_lock = asyncio.Lock()
@@ -67,16 +72,38 @@ class WindowsReader:
         except asyncio.TimeoutError:
             logger.warning("Windows OCR process did not exit in time")
 
-    async def _exchange(self, frame):
+    async def _recognize(self, frame):
         self.process.stdin.write(frame)
         await self.process.stdin.drain()
         reply = await self.process.stdout.readline()
         if not reply:
             raise EOFError("Windows OCR closed its output")
         result = json.loads(reply)
-        lines = result.get("lines") if isinstance(result, dict) else None
+        if not isinstance(result, dict):
+            raise ValueError("Invalid Windows OCR response")
+        if "en" in result and "ru" in result:
+            try:
+                lines = merge_readings(result["en"], result["ru"])
+                if len(lines) != 1 or len(lines[0].split()) != 1:
+                    return lines, not lines
+                words = [word for key in ("en", "ru") for row in result[key] for word in row]
+                agree = len(words) == 2 and words[0]["text"] == words[1]["text"]
+                return lines, not agree and not any(word.get("known") for word in words)
+            except (TypeError, KeyError) as error:
+                raise ValueError("Invalid Windows OCR candidates") from error
+        lines = result.get("lines")
         if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
             raise ValueError("Invalid Windows OCR response")
+        return lines, False
+
+    async def _exchange(self, frame):
+        lines, uncertain = await self._recognize(frame)
+        # A cropped label can disappear entirely in one or both recognizers.
+        # Retry once within the same frame deadline, never on a full screenshot.
+        if uncertain and (expanded := expand_label(frame)):
+            retry, still_uncertain = await self._recognize(expanded)
+            if retry and (not lines or not still_uncertain):
+                return retry
         return lines
 
     async def read(self, frame):
@@ -95,6 +122,25 @@ class WindowsReader:
                 if attempt:
                     raise HTTPException(503, "Windows OCR is unavailable") from error
                 logger.warning("Restarting Windows OCR after %s", type(error).__name__)
+
+
+def expand_label(frame):
+    if len(frame) > 128 * 1024:
+        return None
+    with Image.open(BytesIO(base64.b64decode(frame))) as image:
+        if max(image.size) > 256:
+            return None
+        image = image.convert("RGB")
+        if all(low == high for low, high in image.getextrema()):
+            return None
+        bordered = ImageOps.expand(image, 16, fill=image.getpixel((0, 0)))
+        enlarged = bordered.resize(
+            (round(bordered.width * 1.5), round(bordered.height * 1.5)),
+            Image.Resampling.LANCZOS,
+        )
+        buffer = BytesIO()
+        enlarged.save(buffer, "PNG")
+        return base64.b64encode(buffer.getvalue()) + b"\n"
 
 
 def prepare_windows_frame(packet):
