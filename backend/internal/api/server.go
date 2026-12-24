@@ -1,23 +1,29 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"backend/internal/capture"
 	"backend/internal/hardware"
 )
 
-const defaultAddress = "127.0.0.1:18743"
+const (
+	defaultAddress   = "127.0.0.1:18743"
+	controlJSONLimit = 4 << 10
+)
 
 func serverAddress() string {
 	if address := strings.TrimSpace(os.Getenv("QWQ_API_ADDR")); address != "" {
@@ -55,7 +61,7 @@ func NewServer(sc *capture.ScreenCapture) *Server {
 		Handler:           s.mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      630 * time.Second,
+		WriteTimeout:      translationTimeout + 25*time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	return s
@@ -70,6 +76,9 @@ func (s *Server) setupRoutes() {
 	s.mux.HandleFunc("/ocr-result", s.handleOCRResult)
 	s.mux.HandleFunc("/llm/models", s.handleLocalLLMModels)
 	s.mux.HandleFunc("/translate", s.handleTranslate)
+	s.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "Unknown API endpoint.")
+	})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -90,13 +99,12 @@ func (s *Server) handleUpdateBounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var bounds capture.Bounds
-	if err := decodeJSON(w, r, &bounds); err != nil {
-		http.Error(w, "bad bounds: "+err.Error(), http.StatusBadRequest)
+	if !readJSON(w, r, &bounds, controlJSONLimit) {
 		return
 	}
 	if err := s.capture.UpdateBounds(bounds); err != nil {
 		s.capture.InvalidateBounds(err)
-		http.Error(w, "invalid bounds: "+err.Error(), http.StatusBadRequest)
+		writeError(w, http.StatusBadRequest, "Invalid capture bounds.")
 		return
 	}
 
@@ -112,17 +120,16 @@ func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Active *bool `json:"active"`
 		}
-		if err := decodeJSON(w, r, &request); err != nil {
-			http.Error(w, "bad capture request: "+err.Error(), http.StatusBadRequest)
+		if !readJSON(w, r, &request, controlJSONLimit) {
 			return
 		}
 		if request.Active == nil {
-			http.Error(w, "bad capture request: active is required", http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, "Active is required.")
 			return
 		}
 		state, ok := s.capture.SetEnabled(*request.Active)
 		if !ok {
-			http.Error(w, "capture cannot restart while the current frame is processing", http.StatusConflict)
+			writeError(w, http.StatusConflict, "Capture cannot restart while the current frame is processing.")
 			return
 		}
 		writeJSON(w, http.StatusOK, state)
@@ -139,16 +146,15 @@ func (s *Server) handleCaptureSettings(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			IntervalSeconds *int `json:"interval_seconds"`
 		}
-		if err := decodeJSON(w, r, &request); err != nil {
-			http.Error(w, "bad capture settings: "+err.Error(), http.StatusBadRequest)
+		if !readJSON(w, r, &request, controlJSONLimit) {
 			return
 		}
 		if request.IntervalSeconds == nil {
-			http.Error(w, "bad capture settings: interval_seconds is required", http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, "interval_seconds is required.")
 			return
 		}
 		if err := s.capture.SetIntervalSeconds(*request.IntervalSeconds); err != nil {
-			http.Error(w, "bad capture settings: "+err.Error(), http.StatusBadRequest)
+			writeError(w, http.StatusBadRequest, "Invalid capture interval.")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]int{"interval_seconds": s.capture.IntervalSeconds()})
@@ -163,7 +169,11 @@ func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	info, err := hardware.Inspect(r.Context())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		if errors.Is(err, context.DeadlineExceeded) {
+			writeError(w, http.StatusGatewayTimeout, "System scan timed out.")
+		} else {
+			writeError(w, http.StatusServiceUnavailable, "Could not read system information.")
+		}
 		return
 	}
 	writeJSON(w, http.StatusOK, info)
@@ -248,7 +258,7 @@ func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 
 func methodNotAllowed(w http.ResponseWriter, methods ...string) {
 	w.Header().Set("Allow", joinMethods(methods))
-	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	writeError(w, http.StatusMethodNotAllowed, "Method not allowed.")
 }
 
 func joinMethods(methods []string) string {
@@ -262,20 +272,34 @@ func joinMethods(methods []string) string {
 	return result
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, target any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
-	decoder := json.NewDecoder(r.Body)
+func readJSON(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	contentType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || contentType != "application/json" {
+		writeError(w, http.StatusUnsupportedMediaType, "Expected application/json.")
+		return false
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "Request body too large.")
+		return false
+	}
+	body = bytes.TrimSpace(body)
+	if err != nil || len(body) == 0 || body[0] != '{' || !utf8.Valid(body) || !json.Valid(body) {
+		writeError(w, http.StatusBadRequest, "Expected one JSON object.")
+		return false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
-		return err
+		writeError(w, http.StatusBadRequest, "Invalid request parameters.")
+		return false
 	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("body must contain one JSON value")
-		}
-		return err
-	}
-	return nil
+	return true
+}
+
+func writeError(w http.ResponseWriter, status int, detail string) {
+	writeJSON(w, status, map[string]string{"detail": detail})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

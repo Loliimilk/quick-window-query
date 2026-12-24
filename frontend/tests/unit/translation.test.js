@@ -30,3 +30,24 @@ test('a failed or empty translation can be retried', async t => {
   fetch.mock.mockImplementation(async () => Response.json({ translation: 'OK' }))
   assert.equal((await requestTranslation('retry', {})).translation, 'OK')
 })
+
+test('translation counts Unicode characters and rejects oversized text before sending', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ translation: 'OK' }))
+  const text = '😀'.repeat(8000)
+  assert.equal((await requestTranslation('allowed', { text: ' ' + text + ' ' })).translation, 'OK')
+  assert.equal(JSON.parse(fetch.mock.calls[0].arguments[1].body).text, text)
+  assert.equal((await requestTranslation('too-long', { text: text + '日' })).error, 'translationTooLong')
+  assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('validation, size, malformed output and timeout errors stay distinct', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch')
+  for (const [status, error] of [[400, 'translationFailed'], [413, 'translationTooLong'],
+    [422, 'translationTooLong'], [502, 'translationInvalid'], [504, 'translationTimeout']]) {
+    fetch.mock.mockImplementation(async () => new Response(null, { status }))
+    assert.equal((await requestTranslation('error', { text: 'Test' })).error, error)
+  }
+  fetch.mock.mockImplementation(async () => { throw new DOMException('Timed out', 'TimeoutError') })
+  assert.equal((await requestTranslation('error', { text: 'Test' })).error, 'translationTimeout')
+  assert.equal(cachedTranslation('error'), undefined)
+})

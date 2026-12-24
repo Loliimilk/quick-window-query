@@ -9,14 +9,16 @@ from pathlib import Path
 from threading import Lock
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi import Request as HTTPRequest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 if __package__:
+    from .api_contract import MAX_TEXT_CHARACTERS, create_app
     from .model_downloads import DownloadManager
     from .translation_queue import TranslationQueue
 else:
+    from api_contract import MAX_TEXT_CHARACTERS, create_app
     from model_downloads import DownloadManager
     from translation_queue import TranslationQueue
 
@@ -46,7 +48,7 @@ async def lifespan(_app):
         await downloads.shutdown()
 
 
-app = FastAPI(title="QwQ local translation", lifespan=lifespan)
+app = create_app("QwQ local translation", lifespan)
 translations = TranslationQueue()
 
 SYSTEM_PROMPT = (
@@ -60,11 +62,17 @@ model_lock = Lock()
 loaded_model = None
 
 
-class TranslationRequest(BaseModel):
+class TranslationRequest(BaseModel, extra="forbid"):
     translation_style: Literal["auto", "academic", "literary", "conversational"] = "auto"
     target_language: str = Field(default="ru", pattern=r"^[a-z]{2,3}$")
-    text: str = Field(max_length=8000)
+    source_language: str = Field(default="en", max_length=35)
+    text: str = Field(max_length=MAX_TEXT_CHARACTERS)
     model: Literal["qwen2.5", "llama3.1", "gemma2"] = "qwen2.5"
+
+    @field_validator("text", mode="before")
+    @classmethod
+    def trim_text(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 @app.get("/health")
@@ -126,7 +134,7 @@ def list_offload_devices():
         return []
 
 
-class ModelAction(BaseModel):
+class ModelAction(BaseModel, extra="forbid"):
     model: Literal["qwen2.5", "llama3.1", "gemma2"]
     action: Literal["download", "delete", "cancel"]
 
@@ -206,7 +214,7 @@ def translate_text(text: str, model_name: str, target_language="ru", translation
 
 @app.post("/translate")
 async def translate(request: TranslationRequest, http_request: HTTPRequest = None):
-    text = request.text.strip()
+    text = request.text
     if not text:
         raise HTTPException(status_code=400, detail="No OCR text to translate.")
     return await translations.submit(

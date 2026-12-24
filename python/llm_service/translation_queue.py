@@ -5,6 +5,9 @@ from threading import Event
 from fastapi import HTTPException
 
 
+TRANSLATION_TIMEOUT_SECONDS = 600
+
+
 class TranslationJob:
     def __init__(self, translate):
         self.translate = translate
@@ -52,9 +55,13 @@ class TranslationQueue:
         if request is not None:
             watcher = asyncio.create_task(job.watch_disconnect(request))
         try:
-            result = await job.result
+            # Set the stop flag before notifying callbacks on the result future.
+            result = await asyncio.wait_for(asyncio.shield(job.result), TRANSLATION_TIMEOUT_SECONDS)
             job.check()
             return result
+        except asyncio.TimeoutError as error:
+            job.cancel()
+            raise HTTPException(504, "Translation timed out.") from error
         except asyncio.CancelledError:
             job.cancel()
             raise

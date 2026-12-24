@@ -1,15 +1,8 @@
-import { translateText } from '../../api/translation.js'
+import { translateText, translationErrorKey } from '../../api/translation.js'
 
 const cache = new Map()
 const CACHE_LIMIT = 12
-const TIMEOUT_MS = 600_000
 let pending = null
-
-const errors = {
-  503: 'localLlmUnavailable',
-  422: 'translationTooLong',
-  502: 'translationInvalid'
-}
 
 export function cachedTranslation(key) {
   return cache.get(key)
@@ -22,7 +15,7 @@ export function cancelSuperseded(key) {
 }
 
 async function translate(key, payload, signal) {
-  const translation = await translateText(payload, signal)
+  const { translation } = await translateText(payload, signal)
   if (typeof translation !== 'string' || !translation.trim()) {
     return { key, error: 'translationInvalid' }
   }
@@ -37,11 +30,9 @@ async function translate(key, payload, signal) {
 export function requestTranslation(key, payload) {
   if (pending?.key === key) return pending.promise
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
   const promise = translate(key, payload, controller.signal)
-    .catch(error => ({ key, error: errors[error.status] ?? 'translationFailed' }))
+    .catch(error => ({ key, error: translationErrorKey(error) }))
     .finally(() => {
-      clearTimeout(timeout)
       if (pending?.controller === controller) pending = null
     })
   pending = { key, controller, promise }

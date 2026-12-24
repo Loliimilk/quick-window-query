@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"backend/internal/capture"
 )
@@ -100,4 +101,77 @@ func TestModelServiceErrors(t *testing.T) {
 	request(t, s, "POST", "/llm/models", `{"action":"download","model":"gemma2"}`, http.StatusInsufficientStorage)
 	request(t, s, "GET", "/llm/models", "", http.StatusBadGateway)
 	request(t, s, "POST", "/translate", `{"model":"qwen2.5","text":"Hi"}`, http.StatusBadGateway)
+}
+
+func TestTranslationTextAndTransportLimits(t *testing.T) {
+	serveModels(t, func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ Text string }
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || utf8.RuneCountInString(input.Text) != 8000 {
+			t.Error("expected exactly 8000 characters", err)
+		}
+		io.WriteString(w, `{"translation":"OK"}`)
+	})
+	s := NewServer(capture.NewScreenCapture())
+	for _, unit := range []string{"a", "я", "日", "😀", `\ud83d\ude00`} {
+		body := `{"model":"qwen2.5","text":"  ` + strings.Repeat(unit, 8000)
+		request(t, s, "POST", "/translate", body+` "}`, 200)
+		request(t, s, "POST", "/translate", body+`x"}`, 413)
+	}
+	s.hasResult = true
+	s.latest.Lines = []string{strings.Repeat("日", 4000), strings.Repeat("a", 3999)}
+	request(t, s, "POST", "/translate", `{"model":"qwen2.5"}`, 200)
+	s.latest.Lines[1] += "x"
+	request(t, s, "POST", "/translate", `{"model":"qwen2.5"}`, 413)
+	for _, value := range []string{`""`, `"  "`, "null", "false"} {
+		request(t, s, "POST", "/translate", `{"model":"qwen2.5","text":`+value+"}", 400)
+	}
+	request(t, s, "POST", "/translate", strings.Repeat(" ", 128<<10)+"{}", 413)
+	request(t, s, "POST", "/llm/models", strings.Repeat(" ", 4096)+"{}", 413)
+}
+
+func TestAPIErrorsHaveJSONDetail(t *testing.T) {
+	s := NewServer(capture.NewScreenCapture())
+	for _, tc := range []struct {
+		path, contentType, body string
+		status                  int
+	}{
+		{"/translate", "text/plain", "Hello", 415},
+		{"/translate", "application/json", `{"text":"sensitive","extra":true}`, 400},
+		{"/translate", "application/json", `{"model":"qwen2.5"}`, 409},
+		{"/capture", "application/json", strings.Repeat(" ", 4097), 413},
+		{"/capture/settings", "application/json", "{} {}", 400},
+		{"/health", "application/json", "{}", 405},
+		{"/unknown", "application/json", "{}", 404},
+	} {
+		req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", tc.contentType)
+		w := httptest.NewRecorder()
+		s.mux.ServeHTTP(w, req)
+		var result struct{ Detail string }
+		if w.Code != tc.status || w.Header().Get("Content-Type") != "application/json" ||
+			json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Detail == "" || strings.Contains(result.Detail, "sensitive") {
+			t.Errorf("%s: %d %s", tc.path, w.Code, w.Body)
+		}
+	}
+}
+
+func TestModelRequestTimeoutIncludesReadingResponse(t *testing.T) {
+	serveModels(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/translate" {
+			io.WriteString(w, "{")
+			w.(http.Flusher).Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * time.Second):
+			t.Error("upstream request not cancelled")
+		}
+	})
+	for _, path := range []string{"/translate", "/models"} {
+		w := httptest.NewRecorder()
+		forwardModelRequest(w, httptest.NewRequest("GET", path, nil), path, nil, 100*time.Millisecond, 1024)
+		if w.Code != 504 || !json.Valid(w.Body.Bytes()) {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
 }

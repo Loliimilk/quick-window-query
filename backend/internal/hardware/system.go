@@ -55,6 +55,9 @@ func Inspect(ctx context.Context) (SystemInfo, error) {
 	cmd := exec.CommandContext(scanCtx, "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script)
 	output, err := cmd.Output()
 	if err != nil {
+		if scanCtx.Err() != nil {
+			return SystemInfo{}, scanCtx.Err()
+		}
 		return SystemInfo{}, errors.New("could not read system information")
 	}
 

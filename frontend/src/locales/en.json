@@ -324,6 +324,7 @@
       "retryTranslation": "Retry translation",
       "translating": "Translating with the local model…",
       "translationFailed": "Could not translate the recognized text.",
+      "translationTimeout": "Translation timed out. Try again or capture a shorter passage.",
       "localLlmUnavailable": "Local model unavailable. Check that the app is running and the selected model is installed.",
       "translationTooLong": "The text is too long for a full analysis. Capture a shorter passage.",
       "translationInvalid": "The model returned an incomplete or invalid analysis. Try capturing the text again.",

@@ -1,5 +1,5 @@
-import { getJson } from './http.js'
+import { getJson, timeoutMs, withTimeout } from './http.js'
 
 export function readSystemInfo() {
-  return getJson('system-info', AbortSignal.timeout(8000))
+  return getJson('system-info', withTimeout(timeoutMs.scan))
 }

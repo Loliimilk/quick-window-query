@@ -1,3 +1,16 @@
+// Leave time for the backend to return its own error before aborting the request.
+export const timeoutMs = {
+  control: 6_000,
+  scan: 10_000,
+  modelAction: 30_000,
+  translation: 610_000,
+}
+
+export function withTimeout(ms, signal) {
+  const deadline = AbortSignal.timeout(ms)
+  return signal ? AbortSignal.any([signal, deadline]) : deadline
+}
+
 async function request(path, options) {
   const response = await fetch('/api/' + path, options)
   if (!response.ok) {

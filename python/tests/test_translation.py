@@ -7,9 +7,11 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from fastapi import HTTPException
 
 from python.llm_service import llm_server as service
+from python.llm_service import translation_queue
 
 
 class TranslationTests(unittest.IsolatedAsyncioTestCase):
@@ -132,6 +134,53 @@ class TranslationTests(unittest.IsolatedAsyncioTestCase):
             release.set()
         await asyncio.wait_for(queue._worker, 1)
         skipped.assert_not_called()
+
+    async def test_api_limits_and_validation_errors(self):
+        transport = httpx.ASGITransport(app=service.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            with patch.object(service, "translate_text", return_value={"translation": "OK"}) as translate:
+                body = json.dumps({"text": " " + "😀" * 8000 + " "})
+                headers = {"content-type": "application/json"}
+                response = await client.post("/translate", content=body, headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(translate.call_args.args[0], "😀" * 8000)
+                for data, status in [
+                    ({"text": "日" * 8001}, 413),
+                    ({"text": "sensitive", "translation_style": "bad"}, 400),
+                    ({"text": "sensitive", "extra": True}, 400),
+                    ({"text": "  "}, 400),
+                ]:
+                    response = await client.post("/translate", json=data)
+                    self.assertEqual(response.status_code, status)
+                    self.assertIsInstance(response.json()["detail"], str)
+                    self.assertNotIn("sensitive", response.text)
+                response = await client.post("/translate", content="{}")
+                self.assertEqual(response.status_code, 415)
+
+                async def chunks(size):
+                    yield b" " * size
+                    yield b"{}"
+
+                for path, limit in [("/models", 4096), ("/translate", 128 * 1024)]:
+                    response = await client.post(path, content=chunks(limit), headers=headers)
+                    self.assertEqual(response.status_code, 413)
+                translate.assert_called_once()
+
+    async def test_timeout_stops_worker_and_permits_retry(self):
+        stopped = Event()
+
+        def wait_for_stop(*, job):
+            if job.stopped.wait(2):
+                stopped.set()
+            job.check()
+
+        queue = service.translations
+        with patch.object(translation_queue, "TRANSLATION_TIMEOUT_SECONDS", 0.1):
+            with self.assertRaises(HTTPException) as error:
+                await queue.submit(None, wait_for_stop)
+        self.assertEqual(error.exception.status_code, 504)
+        self.assertTrue(await asyncio.to_thread(stopped.wait, 1))
+        self.assertEqual(await queue.submit(None, lambda job: "OK"), "OK")
 
     async def test_empty_input_and_missing_file_never_load_weights(self):
         for text, status in [("  ", 400), ("Hello", 503)]:

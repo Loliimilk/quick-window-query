@@ -1,10 +1,10 @@
-import { getJson, postJson } from './http.js'
+import { getJson, postJson, timeoutMs, withTimeout } from './http.js'
 
 const modelsPath = 'llm/models'
 let inventoryRequest = null
 
 function readModels() {
-  return getJson(modelsPath, AbortSignal.timeout(6000))
+  return getJson(modelsPath, withTimeout(timeoutMs.control))
 }
 
 export async function checkModelSpace(model) {
@@ -19,7 +19,7 @@ export async function checkModelSpace(model) {
 }
 
 export async function changeModel(model, action) {
-  await postJson(modelsPath, { model, action }, AbortSignal.timeout(30000))
+  await postJson(modelsPath, { model, action }, withTimeout(timeoutMs.modelAction))
 }
 
 export function requestModelInventory(force = false) {

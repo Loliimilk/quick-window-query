@@ -71,6 +71,24 @@ test('moving the capture area clears the old frame and ignores late OCR', async 
   await expect.poll(() => requests).toContain('Current area')
 })
 
+test('translation timeout shows a retry action and never caches the error', async ({ page }) => {
+  const text = 'Try this again'
+  const attempts = []
+  await page.route('**/api/ocr-result', route => route.fulfill({ json: { text } }))
+  await page.route('**/api/translate', route => {
+    attempts.push(route.request().postDataJSON().text)
+    if (attempts.length === 1) return route.fulfill({ status: 504, json: { detail: 'Timeout' } })
+    return route.fulfill({ json: { translation: 'Успешный повтор' } })
+  })
+  await page.goto('/')
+  const retry = page.locator('.capture-translation-retry')
+  await expect(page.getByText(/translation timed out|время ожидания перевода/i)).toBeVisible()
+  await retry.click()
+  await expect(page.getByText('Успешный повтор').first()).toBeVisible()
+  await expect(retry).toHaveCount(0)
+  expect(attempts).toEqual([text, text])
+})
+
 test('changing style translates once and returning from settings keeps the style', async ({ page }) => {
   const text = 'Hello again'
   const requests = []
