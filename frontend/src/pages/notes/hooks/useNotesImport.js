@@ -32,9 +32,9 @@ export function useNotesImport({ notes, explorer, canvases }, applySnapshot) {
     setArchiveError(null)
   }
 
-  function confirmImport() {
+  async function confirmImport() {
     if (!importPreview) return
-    if (applySnapshot(importPreview.next)) cancelImport()
+    if (await applySnapshot(importPreview.next)) cancelImport()
     else setArchiveError('saveFailed')
   }
 

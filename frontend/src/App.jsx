@@ -38,6 +38,7 @@ export default function App() {
   const { tab, Page, noteId, openTab, loadError } = usePageNavigation()
   const captureSync = useCaptureIntervalSync()
   const notebook = useNotes()
+  const [translationStyle, setTranslationStyle] = useState('auto')
   const [layoutDraft, setLayoutDraft] = useState(null)
 
   function addPhraseToNotes(sentence) {
@@ -50,7 +51,13 @@ export default function App() {
       <main className="content">
         <StorageAlerts readError={notebook.readError} retryRead={notebook.retryRead} />
         {loadError && <div role="alert" className="settings-storage-alert">{t('navigation.loadError')}</div>}
-        {tab === 'logo' && <Page onAddPhraseToNotes={addPhraseToNotes} />}
+        {tab === 'logo' && (
+          <Page
+            onAddPhraseToNotes={addPhraseToNotes}
+            translationStyle={translationStyle}
+            onStyleChange={setTranslationStyle}
+          />
+        )}
         {tab === 'directory' && <Page />}
         {tab === 'settings' && <Page {...captureSync} />}
         {tab === 'note' && !notebook.readError && (
@@ -59,7 +66,7 @@ export default function App() {
             initialNoteId={noteId}
             saveError={notebook.saveError}
             onRetrySave={notebook.retrySave}
-            onImportNotes={notebook.acceptImportedNotes}
+            onCommitSnapshot={notebook.commitSnapshot}
             onCreateNote={notebook.handleCreateNote}
             onUpdateNote={notebook.handleUpdateNote}
             onReorderNote={notebook.handleReorderNote}

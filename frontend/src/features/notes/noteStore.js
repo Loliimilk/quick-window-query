@@ -20,27 +20,14 @@ function getSentenceText(sentence) {
     .trim()
 }
 
-function normalizeExplanation(explanation) {
-  if (!explanation || typeof explanation !== 'object') {
-    return null
-  }
+const isId = value => (typeof value === 'string' && value.trim() !== '') || Number.isSafeInteger(value)
+const optionalText = value => value === undefined || typeof value === 'string'
 
-  return {
-    id: explanation.id == null ? createId('explanation') : String(explanation.id),
-    category: typeof explanation.category === 'string' ? explanation.category : '',
-    description: typeof explanation.description === 'string' ? explanation.description : '',
-    refs: Array.isArray(explanation.refs) ? explanation.refs : []
-  }
-}
-
-function normalizePart(part) {
-  if (!part || typeof part !== 'object') {
-    return null
-  }
-
-  return {
-    text: typeof part.text === 'string' ? part.text : ''
-  }
+function validExplanation(item) {
+  return item && typeof item === 'object' && !Array.isArray(item)
+    && (item.id == null || isId(item.id))
+    && optionalText(item.category) && optionalText(item.description)
+    && (item.refs === undefined || (Array.isArray(item.refs) && item.refs.every(Number.isSafeInteger)))
 }
 
 function phraseLanguage(phrase) {
@@ -50,64 +37,63 @@ function phraseLanguage(phrase) {
 }
 
 export function normalizeNote(note) {
-  if (!note || typeof note !== 'object' || !note.id) {
-    return null
-  }
+  // Older notes may omit fields. A present but malformed value must not be erased on save.
+  if (!isId(note?.id) || ![note.text, note.title, note.phrase, note.translation,
+    note.source, note.createdAt, note.updatedAt].every(optionalText)) return null
+  if (note.sourceId != null && !isId(note.sourceId)) return null
+  if (note.folderId != null && typeof note.folderId !== 'string') return null
+  if (note.sourceLanguage != null && !Object.hasOwn(noteLanguages, note.sourceLanguage)) return null
+  if (note.parts !== undefined && (!Array.isArray(note.parts)
+    || !note.parts.every(part => typeof part?.text === 'string'))) return null
+  if (note.explanations !== undefined && (!Array.isArray(note.explanations)
+    || !note.explanations.every(validExplanation))) return null
 
   const createdAt = typeof note.createdAt === 'string' ? note.createdAt : getNow()
   const updatedAt = typeof note.updatedAt === 'string' ? note.updatedAt : createdAt
 
   return {
     id: String(note.id),
-    source: typeof note.source === 'string' ? note.source : 'manual',
+    source: note.source ?? 'manual',
     sourceId: note.sourceId == null ? null : String(note.sourceId),
     sourceLanguage: Object.hasOwn(noteLanguages, note.sourceLanguage) ? note.sourceLanguage
       : note.sourceLanguage === undefined && ['default', 'llm'].includes(note.source) ? phraseLanguage(note.phrase ?? '') : null,
-    folderId: typeof note.folderId === 'string' ? note.folderId : null,
-    title: typeof note.title === 'string' ? note.title : '',
-    phrase: typeof note.phrase === 'string' ? note.phrase : '',
-    parts: Array.isArray(note.parts)
-      ? note.parts.map(normalizePart).filter(Boolean)
-      : [],
-    translation: typeof note.translation === 'string' ? note.translation : '',
-    explanations: Array.isArray(note.explanations)
-      ? note.explanations.map(normalizeExplanation).filter(Boolean)
-      : [],
-    text: typeof note.text === 'string' ? note.text : '',
+    folderId: note.folderId ?? null,
+    title: note.title ?? '',
+    phrase: note.phrase ?? '',
+    parts: note.parts ?? [],
+    translation: note.translation ?? '',
+    explanations: (note.explanations ?? []).map(item => ({
+      id: item.id == null ? createId('explanation') : String(item.id),
+      category: item.category ?? '',
+      description: item.description ?? '',
+      refs: item.refs ?? []
+    })),
+    text: note.text ?? '',
     createdAt,
     updatedAt
   }
 }
 
-export function readNotes() {
-  if (typeof window === 'undefined') {
-    return { notes: [], error: false }
-  }
-
+export function readNotes(previous) {
   try {
     const rawNotes = window.localStorage.getItem(NOTES_STORAGE_KEY)
+    if (previous?.raw === rawNotes) return previous
     const parsedNotes = rawNotes === null ? [] : JSON.parse(rawNotes)
 
     if (!Array.isArray(parsedNotes)) return { notes: [], error: true }
     const notes = parsedNotes.map(normalizeNote)
     if (notes.some(note => note === null)) return { notes: [], error: true }
-    return { notes, error: false }
+    if (new Set(notes.map(note => note.id)).size !== notes.length) return { notes: [], error: true }
+    return { notes, raw: rawNotes, error: false }
   } catch {
     return { notes: [], error: true }
   }
 }
 
 export function writeNotes(notes) {
-  if (typeof window === 'undefined') {
-    return false
-  }
-
-  try {
-    window.localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes))
-    return true
-  } catch {
-    return false
-  }
+  const raw = JSON.stringify(notes)
+  window.localStorage.setItem(NOTES_STORAGE_KEY, raw)
+  return { notes, raw, error: false }
 }
 
 export function createPhraseNote(sentence, folderId = null) {
@@ -123,6 +109,7 @@ export function createPhraseNote(sentence, folderId = null) {
     sourceId: String(sentence.id),
     sourceLanguage,
     folderId: noteLanguages[sourceLanguage]?.phrases ?? folderId,
+    title: '',
     phrase,
     parts: sentence.parts.map(part => ({ text: part.text })),
     translation: sentence.translation,

@@ -9,10 +9,9 @@ import useCaptureModel from './hooks/useCaptureModel.js'
 import useScreenCapture from './hooks/useScreenCapture.js'
 import useTextTranslation from './hooks/useTextTranslation.js'
 
-export default function CapturePage({ onAddPhraseToNotes }) {
+export default function CapturePage({ onAddPhraseToNotes, translationStyle, onStyleChange }) {
   const { t } = useTranslation()
   const [showTranslation, setShowTranslation] = useState(false)
-  const [translationStyle, setTranslationStyle] = useState('auto')
   const { model, targetLanguage, installed, selectModel } = useCaptureModel()
   const {
     isCapturing, isProcessing, isBusy, serviceError, hasBounds, toggleCapture,
@@ -95,7 +94,7 @@ export default function CapturePage({ onAddPhraseToNotes }) {
           </div>
           <CaptureChoices
             style={translationStyle}
-            onStyleChange={setTranslationStyle}
+            onStyleChange={onStyleChange}
             model={model}
             installed={installed}
             onModelChange={selectModel}

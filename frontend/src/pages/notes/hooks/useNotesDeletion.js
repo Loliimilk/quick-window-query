@@ -39,9 +39,9 @@ export function useNotesDeletion(state, applySnapshot) {
     : planFileDeletion(group ? request.ids : [request.id], state)
   const hasContents = folder && batch && Object.values(batch.counts).some(count => count > 0)
 
-  function confirmDelete() {
-    if (applySnapshot(batch)) setRequest(null)
-    else setRequest(current => ({ ...current, error: true }))
+  async function confirmDelete() {
+    if (await applySnapshot(batch)) setRequest(null)
+    else setRequest(current => current && { ...current, error: true })
   }
 
   const dialog = {

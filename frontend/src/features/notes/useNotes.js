@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createManualNote,
   createPhraseNote,
+  NOTES_STORAGE_KEY,
   readNotes,
   writeNotes
 } from './noteStore.js'
+import { mergeNoteEdits, withNotesLock } from './noteSync.js'
 import { readExplorer } from './explorerStore.js'
 import { languageExamples, languageForFolder, noteLanguages, practiceExamples, updateExampleExplanations } from './noteLanguages.js'
 
@@ -43,6 +45,22 @@ const starterBatches = [
   ['qwq.notes.personal-starters.v1', createPersonalStarters]
 ]
 
+function initializeStarters(latest) {
+  let current = latest.notes
+  const markers = []
+  for (const [key, createNotes] of starterBatches) {
+    if (window.localStorage.getItem(key)) continue
+    const missing = createNotes().filter(starter => !current.some(note => note.id === starter.id))
+    if (missing.length) current = [...current, ...missing]
+    markers.push(key)
+  }
+  const updated = current.map(note => updatePersonalStarter(updateExampleExplanations(note)))
+  const changed = updated.some((note, index) => note !== latest.notes[index])
+  const result = changed ? writeNotes(updated) : latest
+  for (const key of markers) window.localStorage.setItem(key, '1')
+  return result
+}
+
 export function useNotes() {
   const [initialRead] = useState(() => {
     const result = readNotes()
@@ -62,57 +80,76 @@ export function useNotes() {
     }
   })
   const [notes, setNotes] = useState(initialRead.notes)
-  const notesRef = useRef(notes)
+  const saved = useRef(initialRead)
+  const draft = useRef(notes)
   const [readError, setReadError] = useState(initialRead.error)
   const [saveError, setSaveError] = useState(false)
 
-  const commitNotes = useCallback((getNextNotes, keepOnFailure = true) => {
-    if (readError) return false
-    const nextNotes = getNextNotes(notesRef.current)
-    const saved = writeNotes(nextNotes)
-    if (!saved && !keepOnFailure) {
-      setSaveError(true)
-      return false
-    }
-    notesRef.current = nextNotes
-    setNotes(nextNotes)
-    setSaveError(!saved)
-    return saved
-  }, [readError])
+  const accept = useCallback(result => {
+    saved.current = result
+    draft.current = result.notes
+    setNotes(result.notes)
+    setReadError(result.error)
+    setSaveError(false)
+  }, [])
+
+  const saveDraft = useCallback(() => {
+    if (readError) return
+    return withNotesLock(() => {
+      const base = saved.current
+      if (draft.current === base.notes) return
+      const latest = readNotes(base)
+      if (latest.error) throw new Error('Cannot read notes before saving')
+      const next = latest === base ? draft.current : mergeNoteEdits(base.notes, draft.current, latest.notes)
+      accept(writeNotes(next))
+    }).catch(() => setSaveError(true))
+  }, [accept, readError])
+
+  const commitNotes = useCallback(getNextNotes => {
+    if (readError) return
+    draft.current = getNextNotes(draft.current)
+    setNotes(draft.current)
+    void saveDraft()
+  }, [readError, saveDraft])
 
   useEffect(() => {
-    if (readError) return
-    try {
-      for (const [key, createNotes] of starterBatches) {
-        if (window.localStorage.getItem(key)) continue
-        const missing = createNotes().filter(starter => !notesRef.current.some(note => note.id === starter.id))
-        if (missing.length && !commitNotes(current => [...current, ...missing], false)) return
-        window.localStorage.setItem(key, '1')
-      }
-      const current = notesRef.current
-      const updated = current.map(note => updatePersonalStarter(updateExampleExplanations(note)))
-      if (updated.some((note, index) => note !== current[index])) commitNotes(() => updated, false)
-    } catch { /* The examples can be retried after storage becomes available. */ }
-  }, [commitNotes, readError])
+    function refresh() {
+      if (draft.current !== saved.current.notes) return
+      const result = readNotes(saved.current)
+      if (result !== saved.current) accept(result)
+    }
+    function handleStorage(event) {
+      if (event.key === NOTES_STORAGE_KEY || event.key === null) refresh()
+    }
+    window.addEventListener('storage', handleStorage)
+    return () => window.removeEventListener('storage', handleStorage)
+  }, [accept])
 
-  const retrySave = useCallback(() => {
+  const initialize = useCallback(() => {
     if (readError) return
-    setSaveError(!writeNotes(notesRef.current))
-  }, [readError])
+    void withNotesLock(() => {
+      if (draft.current !== saved.current.notes) return
+      const latest = readNotes(saved.current)
+      accept(latest.error ? latest : initializeStarters(latest))
+    }).catch(() => setSaveError(true))
+  }, [accept, readError])
 
-  const acceptImportedNotes = nextNotes => {
-    notesRef.current = nextNotes
-    setNotes(nextNotes)
-    setSaveError(false)
+  useEffect(initialize, [initialize])
+
+  function retrySave() {
+    if (draft.current === saved.current.notes) initialize()
+    else void saveDraft()
   }
 
-  const retryRead = useCallback(() => {
-    const result = readNotes()
-    if (result.error) return
-    notesRef.current = result.notes
-    setNotes(result.notes)
-    setReadError(false)
-  }, [])
+  // An import preview or deletion plan is only valid for the notes it was built from.
+  function commitSnapshot(next, saveSnapshot) {
+    return withNotesLock(() => {
+      if (readError || draft.current !== notes || readNotes(saved.current) !== saved.current) return false
+      const raw = saveSnapshot(next)
+      accept({ notes: next.notes, raw, error: false })
+      return true
+    }).catch(() => false)
+  }
 
   const handleAddPhraseToNotes = useCallback(sentence => {
     const phraseNote = createPhraseNote(sentence)
@@ -181,8 +218,8 @@ export function useNotes() {
     readError,
     saveError,
     retrySave,
-    retryRead,
-    acceptImportedNotes,
+    retryRead: () => accept(readNotes()),
+    commitSnapshot,
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,

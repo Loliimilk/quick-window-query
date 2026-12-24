@@ -44,7 +44,7 @@ function Notebook({
   notes = [],
   saveError = false,
   onRetrySave,
-  onImportNotes,
+  onCommitSnapshot,
   initialNoteId = null,
   onCreateNote,
   onUpdateNote,
@@ -58,13 +58,8 @@ function Notebook({
     openDocument, openBeside, closeDocument, closeSecondaryPane, setActivePane
   } = useWorkspace(notes, initialNoteId, explorer, setExplorer)
 
-  function applySnapshot(next) {
-    try {
-      saveNotesSnapshot(next)
-    } catch {
-      return false
-    }
-    onImportNotes(next.notes)
+  async function applySnapshot(next) {
+    if (!await onCommitSnapshot(next, saveNotesSnapshot)) return false
     acceptSnapshot(next)
     if (next.workspace) setWorkspaceState(next.workspace)
     return true

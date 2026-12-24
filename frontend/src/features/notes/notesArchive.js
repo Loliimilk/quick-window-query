@@ -93,7 +93,9 @@ function readBackup(manifest, files) {
   const notes = manifest.notes.map(({ path, phraseOnly, ...metadata }) => {
     const text = payload(path)
     check(metadata.folderId === null || folderIds.has(metadata.folderId))
-    return normalizeNote({ ...metadata, text: phraseOnly && text === metadata.phrase ? '' : text })
+    const note = normalizeNote({ ...metadata, text: phraseOnly && text === metadata.phrase ? '' : text })
+    check(note)
+    return note
   })
   const canvases = manifest.canvases.map(({ path, ...canvas }) => {
     check(typeof canvas.name === 'string' && (canvas.folderId === null || folderIds.has(canvas.folderId)))
@@ -325,7 +327,8 @@ export function planNotesImport(input, notes, explorer, canvases, destination = 
 export function saveNotesSnapshot(next, saved = {}) {
   const storage = window.localStorage
   const values = []
-  if (next.notes !== saved.notes) values.push([NOTES_STORAGE_KEY, JSON.stringify(next.notes)])
+  const rawNotes = next.notes !== saved.notes ? JSON.stringify(next.notes) : undefined
+  if (rawNotes !== undefined) values.push([NOTES_STORAGE_KEY, rawNotes])
   if (next.explorer !== saved.explorer) values.push([EXPLORER_STORAGE_KEY, JSON.stringify(next.explorer)])
   if (next.canvases !== saved.canvases) values.push([CANVASES_STORAGE_KEY, serializeCanvases(next.canvases)])
   const previous = values.map(([key]) => [key, storage.getItem(key)])
@@ -342,4 +345,5 @@ export function saveNotesSnapshot(next, saved = {}) {
     }
     throw error
   }
+  return rawNotes
 }

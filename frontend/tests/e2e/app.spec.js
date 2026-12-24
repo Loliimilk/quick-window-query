@@ -10,9 +10,9 @@ const inventory = {
   free_bytes: 10 * 1024 ** 3,
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ context }) => {
   // Keep the browser isolated from screen capture, model downloads and inference.
-  await page.route(url => url.pathname.startsWith('/api/'), route => {
+  await context.route(url => url.pathname.startsWith('/api/'), route => {
     const path = new URL(route.request().url()).pathname
     if (path === '/api/ocr-result') return route.fulfill({ status: 204 })
     if (path === '/api/llm/models') return route.fulfill({ json: inventory })
@@ -43,7 +43,7 @@ test('capture assets survive reload and all sections open', async ({ page }) => 
   await expect(page.locator('.capture-button')).toBeVisible()
 })
 
-test('changing style translates the same capture again', async ({ page }) => {
+test('changing style translates once and returning from settings keeps the style', async ({ page }) => {
   const text = 'Hello again'
   const requests = []
   await page.route('**/api/ocr-result', route => route.fulfill({ json: { text } }))
@@ -59,6 +59,56 @@ test('changing style translates the same capture again', async ({ page }) => {
   await expect.poll(() => requests.length).toBe(2)
   expect(requests[0]).toMatchObject({ text, translation_style: 'auto' })
   expect(requests[1]).toMatchObject({ text, translation_style: 'academic' })
+  await page.locator('#buttonsettings').click()
+  await expect(page.locator('.settings-page')).toBeVisible()
+  await page.locator('#buttonlogo').click()
+  await expect(menu.locator('button').nth(1)).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.default-text')).toContainText(text)
+  // Allow the OCR settle timer to fire before checking for a duplicate request.
+  await page.waitForTimeout(1500)
+  expect(requests).toHaveLength(2)
+})
+
+test('two tabs can create and edit separate notes without overwriting each other', async ({ page, context }) => {
+  const second = await context.newPage()
+  const tabs = [page, second]
+  await Promise.all(tabs.map(async tab => {
+    await tab.goto('/')
+    await tab.locator('#buttonnote').click()
+    await expect(tab.locator('.notes-page')).toBeVisible()
+  }))
+  await Promise.all(tabs.map(async (tab, i) => {
+    await tab.locator('.notes-explorer-actions button').first().click()
+    await tab.locator('.notes-title-input').fill('Tab ' + i)
+    await tab.locator('.cm-content').fill('Draft ' + i)
+  }))
+  for (const tab of tabs) {
+    await expect(tab.locator('.notes-file-open[title="Tab 0"]')).toBeVisible()
+    await expect(tab.locator('.notes-file-open[title="Tab 1"]')).toBeVisible()
+    await expect(tab.locator('.notes-save-error')).toHaveCount(0)
+  }
+  await page.reload()
+  await page.locator('#buttonnote').click()
+  for (const i of [0, 1]) {
+    await page.locator(`.notes-file-open[title="Tab ${i}"]`).click()
+    await expect(page.locator('.cm-content')).toContainText('Draft ' + i)
+  }
+  expect(await second.pageErrors()).toEqual([])
+})
+
+test('malformed note text blocks writes and retry leaves the original intact', async ({ page }) => {
+  const raw = JSON.stringify([{ id: 'a', text: 'Valid' }, { id: 'b', text: { draft: 'Keep' } }])
+  await page.addInitScript(value => localStorage.setItem('qwq.notes.v1', value), raw)
+  await page.goto('/')
+  await page.locator('#buttonnote').click()
+  const alert = page.locator('main [role=alert]')
+  await expect(alert).toBeVisible()
+  await alert.locator('button').click()
+  await expect(page.locator('.notes-page')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('qwq.notes.v1'))).toBe(raw)
+  await page.evaluate(() => localStorage.setItem('qwq.notes.v1', '[{"id":"a","text":"Valid"}]'))
+  await alert.locator('button').click()
+  await expect(page.locator('.notes-page')).toBeVisible()
 })
 
 test('download stays disabled until retry confirms enough free space', async ({ page }) => {
@@ -84,13 +134,16 @@ test('download stays disabled until retry confirms enough free space', async ({ 
   await expect(alert).toHaveCount(0)
 })
 
-test('unsaved draft survives a failed write and retry persists it', async ({ page }) => {
+test('retry saves the draft without overwriting a note added in another tab', async ({ page, context }) => {
   await page.goto('/')
   await page.locator('#buttonnote').click()
   await page.locator('.notes-explorer-actions button').first().click()
   await page.locator('.notes-title-input').fill('Recovery')
   const editor = page.locator('.cm-content')
   await editor.click()
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('qwq.notes.v1')).some(note => note.title === 'Recovery')
+  )).toBe(true)
   await page.evaluate(() => {
     const original = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, value) {
@@ -102,13 +155,25 @@ test('unsaved draft survives a failed write and retry persists it', async ({ pag
   await page.keyboard.insertText('New draft')
   const retry = page.locator('.notes-save-error button')
   await expect(retry).toBeVisible()
+  const second = await context.newPage()
+  await second.goto('/')
+  await second.locator('#buttonnote').click()
+  await second.locator('.notes-explorer-actions button').first().click()
+  await second.locator('.notes-title-input').fill('Other tab')
+  await expect.poll(() => page.evaluate(() =>
+    JSON.parse(localStorage.getItem('qwq.notes.v1')).some(note => note.title === 'Other tab')
+  )).toBe(true)
   await expect(editor).toContainText('New draft')
+  await expect(retry).toBeVisible()
   await page.evaluate(() => window.restoreStorage())
   await retry.click()
   await expect(retry).toHaveCount(0)
   await page.reload()
   await page.locator('#buttonnote').click()
+  await expect(page.locator('.notes-file-open[title="Other tab"]')).toBeVisible()
+  await page.locator('.notes-file-open[title="Recovery"]').click()
   await expect(editor).toContainText('New draft')
+  expect(await second.pageErrors()).toEqual([])
 })
 
 test('mobile notes explorer can be opened and closed', async ({ page }) => {
