@@ -4,15 +4,25 @@ import subprocess
 import unittest
 from unittest.mock import AsyncMock
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
-from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame
+from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
+from python.ocr_service.windows_glyphs import missed_edge
 from python.ocr_service.windows_text import merge_readings
 from python.tests.ocr_images import EXPECTED, FIXTURES
 
 
 def word(text, x=0, y=0, width=40, known=False):
     return dict(text=text, x=x, y=y, w=width, h=16, known=known)
+
+
+def label(text):
+    font = ImageFont.truetype("arial.ttf", 36)
+    image = Image.new("RGB", (int(font.getlength(text)) + 60, 76), "#151519")
+    ImageDraw.Draw(image).text((20, 13), text, font=font, fill="white")
+    buffer = io.BytesIO()
+    image.save(buffer, "PNG")
+    return prepare_windows_frame(buffer.getvalue())
 
 
 class ReadingTests(unittest.TestCase):
@@ -48,18 +58,56 @@ class ReadingTests(unittest.TestCase):
 
 
 class LabelTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_substantial_unread_ink_triggers_an_edge_retry(self):
+        image = Image.new("L", (120, 40))
+        draw = ImageDraw.Draw(image)
+        detected = [word("end", x=44)]
+        draw.rectangle((46, 10, 80, 25), fill=255)
+        draw.point((10, 10), fill=255)
+        self.assertFalse(missed_edge(image, detected))
+        draw.rectangle((20, 10, 30, 25), fill=255)
+        self.assertTrue(missed_edge(image, detected))
+
+    async def test_edge_retry_must_retain_the_original_text(self):
+        reader = WindowsReader()
+        frame = prepare_windows_frame((FIXTURES / "score.png").read_bytes())
+        for retry, expected in [("Start", "Start"), ("Stop", "tart")]:
+            reader._recognize = AsyncMock(side_effect=[(["tart"], "clipped"), ([retry], None)])
+            self.assertEqual(await reader._exchange(frame), [expected])
+
     async def test_only_ambiguous_small_labels_retry_once(self):
         reader = WindowsReader()
-        reader._recognize = AsyncMock(side_effect=[(["Noise"], True), (["Open"], False)])
+        reader._recognize = AsyncMock(side_effect=[(["Noise"], "ambiguous"), (["Open"], None)])
         frame = prepare_windows_frame((FIXTURES / "score.png").read_bytes())
         self.assertEqual(await reader._exchange(frame), ["Open"])
         self.assertEqual(reader._recognize.await_count, 2)
         self.assertNotEqual(reader._recognize.await_args.args[0], frame)
 
-        reader._recognize = AsyncMock(return_value=([], True))
+        reader._recognize = AsyncMock(return_value=([], "empty"))
         large = prepare_windows_frame((FIXTURES / "multiline.png").read_bytes())
         self.assertEqual(await reader._exchange(large), [])
         reader._recognize.assert_awaited_once()
+
+
+@unittest.skipUnless(os.name == "nt", "Requires Windows system fonts")
+class GlyphTests(unittest.TestCase):
+    def test_same_candidates_with_different_pixels(self):
+        for rendered, latin, russian, expected in [
+            ("Ok", "0k", "ок", "Ok"),
+            ("ок", "0K", "ок", "ок"),
+            ("0k", "0k", "ок", "0k"),
+            ("75%", "750/0", "750/0", "75%"),
+            ("750/0", "750/0", "750/0", "750/0"),
+            ("12/20", "12/20", "12/20", "12/20"),
+        ]:
+            with self.subTest(rendered=rendered):
+                frame = label(rendered)
+                width = round(ImageFont.truetype("arial.ttf", 36).getlength(rendered))
+                box = dict(x=18, y=17, w=width + 4, h=36)
+                en = [[dict(box, text=latin)]]
+                ru = [[dict(box, text=russian, known=russian.isalpha())]]
+                lines, _ = resolve_frame(frame, en, ru)
+                self.assertEqual(lines, [expected])
 
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows OCR")
@@ -93,4 +141,7 @@ class WindowsLanguageTests(unittest.IsolatedAsyncioTestCase):
         frame.save(png, "PNG")
         lines = await reader.read(prepare_windows_frame(png.getvalue()))
         self.assertEqual(lines, EXPECTED["multiline"] + EXPECTED["russian"])
+        for text in ("Ok", "Test", "CPU usage 13%", "Free 89%", "130/0"):
+            with self.subTest(text=text):
+                self.assertEqual(await reader.read(label(text)), [text])
         self.assertIs(process, reader.process)

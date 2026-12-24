@@ -2,6 +2,11 @@
 
 import re
 
+if __package__:
+    from .windows_glyphs import verify_word
+else:
+    from windows_glyphs import verify_word
+
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
 
@@ -61,7 +66,7 @@ def _pick(en, ru, russian_line, shared_latin):
     return cyrillic if russian_line or _broken_latin(latin) else latin
 
 
-def merge_readings(en, ru):
+def merge_readings(en, ru, image=None):
     # Match rows by geometry, not index: either engine can miss a whole line.
     rows = []
     for side, reading in enumerate((en, ru)):
@@ -86,5 +91,9 @@ def merge_readings(en, ru):
             pairs.append(pair)
         russian_line = _russian_context(pairs)
         shared_latin = any(_text(a) == _text(b) and re.search("[A-Za-z]", _text(a)) for a, b in pairs)
-        lines.append(" ".join(_pick(a, b, russian_line, shared_latin) for a, b in pairs))
+        parts = []
+        for a, b in pairs:
+            text = _pick(a, b, russian_line, shared_latin)
+            parts.append(verify_word(image, a, b, text) if image is not None else text)
+        lines.append(" ".join(parts))
     return lines
