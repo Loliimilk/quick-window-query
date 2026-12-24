@@ -63,6 +63,13 @@ def _pick(en, ru, russian_line, shared_latin):
     known_ru = any(word.get("known") for word in ru)
     if known_en != known_ru:
         return cyrillic if known_ru else latin
+    # A possible name breaks a tie between unknown words. It must not
+    # suppress a retry when only one engine detected the label.
+    if not known_en:
+        name_en = any(word.get("name") for word in en)
+        name_ru = any(word.get("name") for word in ru)
+        if name_en != name_ru:
+            return cyrillic if name_ru else latin
     return cyrillic if russian_line or _broken_latin(latin) else latin
 
 

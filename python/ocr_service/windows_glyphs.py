@@ -47,10 +47,14 @@ def _fonts():
     return fonts
 
 
-def _render(text, font):
+def _render_mask(text, font):
     bitmap = font.getmask(text, mode="L")
     mask = Image.frombytes("L", bitmap.size, bytes(bitmap))
-    return _normalize(mask.point(lambda p: 255 if p >= 128 else 0))
+    return mask.point([0] * 128 + [255] * 128)
+
+
+def _render(text, font):
+    return _normalize(_render_mask(text, font))
 
 
 @lru_cache(maxsize=2)

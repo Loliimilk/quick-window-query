@@ -18,9 +18,11 @@ from fastapi.responses import JSONResponse
 
 if __package__:
     from .windows_glyphs import missed_edge
+    from .windows_labels import label_fonts, verify_label
     from .windows_text import merge_readings
 else:
     from windows_glyphs import missed_edge
+    from windows_labels import label_fonts, verify_label
     from windows_text import merge_readings
 
 logger = logging.getLogger(__name__)
@@ -127,6 +129,8 @@ class WindowsReader:
 def resolve_frame(frame, en, ru):
     with Image.open(BytesIO(base64.b64decode(frame))) as image:
         lines = merge_readings(en, ru, image)
+        if label := verify_label(image, lines, en, ru):
+            return [label], None
         if len(lines) > 1:
             return lines, None
         if not lines:
@@ -172,10 +176,17 @@ def prepare_windows_frame(packet):
 async def create_reader(worker):
     if os.name == "nt" and os.getenv("QWQ_OCR_ENGINE") != "easyocr":
         reader = WindowsReader()
+        # Prepare templates alongside WinRT startup, outside the first frame's deadline.
+        fonts = asyncio.get_running_loop().run_in_executor(worker, label_fonts)
         try:
             await reader.start()
+            await fonts
             return reader
+        except asyncio.CancelledError:
+            await reader.close()
+            raise
         except (OSError, RuntimeError, ValueError, asyncio.TimeoutError):
+            await reader.close()
             logger.warning("Windows OCR unavailable, using EasyOCR", exc_info=True)
     return await asyncio.get_running_loop().run_in_executor(worker, create_easyocr_reader)
 

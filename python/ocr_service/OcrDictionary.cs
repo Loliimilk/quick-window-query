@@ -24,8 +24,19 @@ public sealed class OcrDictionary {
         try { checker = factory.CreateSpellChecker(language); }
         finally { Marshal.ReleaseComObject(factory); }
     }
-    public bool Contains(string word) {
-        var errors = checker.Check(word.ToLowerInvariant());
+    public string Match(string word) {
+        var lower = word.ToLowerInvariant();
+        if (IsCorrect(lower)) return "word";
+        // Names can require an initial capital. Checking raw all-caps OCR
+        // output would also accept unknown abbreviations.
+        if (lower.Length > 1 && IsCorrect(char.ToUpperInvariant(lower[0]) + lower.Substring(1))) {
+            return "name";
+        }
+        return null;
+    }
+
+    private bool IsCorrect(string word) {
+        var errors = checker.Check(word);
         try {
             var error = errors.Next();
             if (error == null) return true;

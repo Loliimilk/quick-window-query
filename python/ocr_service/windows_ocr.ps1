@@ -70,9 +70,10 @@ function Mark-KnownWords($rows, $dictionary, $shared) {
             if (!$shared.Contains($word.text) -and $word.text -match '^\p{P}*(\p{L}{2,})\p{P}*$') {
                 $token = $Matches[1]
                 if (!$checked.ContainsKey($token)) {
-                    try { $checked[$token] = $dictionary.Contains($token) } catch { return }
+                    try { $checked[$token] = $dictionary.Match($token) } catch { return }
                 }
-                $word.known = $checked[$token]
+                $word.known = $checked[$token] -eq 'word'
+                if ($checked[$token] -eq 'name') { $word.name = $true }
             }
         }
     }

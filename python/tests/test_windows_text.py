@@ -2,12 +2,13 @@ import io
 import os
 import subprocess
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from PIL import Image, ImageDraw, ImageFont
 
 from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
 from python.ocr_service.windows_glyphs import missed_edge
+from python.ocr_service.windows_labels import verify_label
 from python.ocr_service.windows_text import merge_readings
 from python.tests.ocr_images import EXPECTED, FIXTURES
 
@@ -51,6 +52,13 @@ class ReadingTests(unittest.TestCase):
         ru = [[word("СРИ", known=True), word("usage", 50)]]
         self.assertEqual(merge_readings(en, ru), ["CPU usage"])
 
+    def test_proper_names_help_only_when_neither_reading_is_a_known_word(self):
+        en = [[word("Opel")]]
+        ru = [[dict(word("Орёл"), name=True)]]
+        self.assertEqual(merge_readings(en, ru), ["Орёл"])
+        en[0][0]["known"] = True
+        self.assertEqual(merge_readings(en, ru), ["Opel"])
+
     def test_blank_or_missing_reading(self):
         self.assertEqual(merge_readings([], []), [])
         self.assertEqual(merge_readings([], [[word("Привет")]]), ["Привет"])
@@ -91,6 +99,41 @@ class LabelTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows system fonts")
 class GlyphTests(unittest.TestCase):
+    def test_isolated_label_can_recover_when_both_engines_miss(self):
+        for text in ("D7", "Q8", "Имя", "Нет", "9/12"):
+            with self.subTest(text=text):
+                self.assertEqual(resolve_frame(label(text), [], []), ([text], None))
+
+    def test_confirm_or_correct_shared_readings_from_the_pixels(self):
+        for rendered, reading in [
+            ("58/90", "58190"), ("58190", "58190"),
+            ("37%", "370/0"), ("370/0", "370/0"),
+            ("03:15", "0 3:15"), ("27 000", "27000"),
+            ("Режим", "Ре жим"), ("А1", "А1"), ("A1", "A1"),
+        ]:
+            with self.subTest(rendered=rendered):
+                same = [[word(reading, x=20, y=20)]]
+                lines, _ = resolve_frame(label(rendered), same, same)
+                self.assertEqual(lines, [rendered])
+
+    def test_conflicting_dictionaries_do_not_override_visible_letters(self):
+        en = [[word("HET", known=True)]]
+        ru = [[word("нет", known=True)]]
+        for text in ("Нет", "HET"):
+            with self.subTest(text=text):
+                self.assertEqual(resolve_frame(label(text), en, ru)[0], [text])
+
+    def test_blank_icon_and_multiline_frames_are_not_labels(self):
+        icon = Image.new("L", (90, 64))
+        self.assertIsNone(verify_label(icon, [], [], []))
+        draw = ImageDraw.Draw(icon)
+        for x in (10, 18):
+            draw.rectangle((x, 10, x + 3, 36), fill=255)
+        self.assertIsNone(verify_label(icon, [], [], []))
+        with patch("python.ocr_service.windows_labels.label_fonts", side_effect=AssertionError):
+            self.assertIsNone(verify_label(icon, ["one", "two"], [], []))
+            self.assertIsNone(verify_label(icon.resize((400, 200)), [], [], []))
+
     def test_same_candidates_with_different_pixels(self):
         for rendered, latin, russian, expected in [
             ("Ok", "0k", "ок", "Ok"),
