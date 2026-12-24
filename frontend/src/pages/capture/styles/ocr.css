@@ -1,0 +1,64 @@
+.default-text {
+  margin: 12px 25px 25px;
+  color: var(--capture-ink);
+  font-family: 'Montserrat', 'Inter', sans-serif;
+  font-size: 1.2rem;
+  line-height: 1.75;
+  text-align: center;
+}
+
+.capture-error {
+  width: 100%;
+  max-width: 650px;
+  margin: 0;
+  padding: 10px 14px;
+  box-sizing: border-box;
+  color: #842c2c;
+  background: #fff0ed;
+  border: 1px solid rgba(132, 44, 44, 0.2);
+  border-radius: 12px;
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+}
+
+.text-inner {
+  display: inline-block;
+  animation: textFade 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ocr-result {
+  white-space: pre-wrap;
+}
+
+@keyframes textFade {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+    filter: blur(1.5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+.word {
+  display: inline-block;
+  margin: 0 0.02em;
+  padding: 0.04em 0.12em;
+  color: var(--capture-ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.35em;
+  cursor: pointer;
+  transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, transform 0.18s ease;
+}
+
+.word:hover {
+  color: var(--capture-action);
+  background: rgba(138, 93, 72, 0.035);
+  border-color: rgba(138, 93, 72, 0.08);
+  transform: translateY(-1px);
+}

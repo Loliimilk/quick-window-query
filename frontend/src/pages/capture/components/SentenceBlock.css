@@ -1,0 +1,125 @@
+.explanations {
+  display: flex;
+  flex-direction: column;
+  gap: 25px;
+  width: 100%;
+}
+
+.explanation {
+  display: flex;
+  gap: 15px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.sentences {
+  display: flex;
+  flex: 1 1 60%;
+  flex-direction: column;
+  min-width: 280px;
+  padding: 22px 25px;
+  box-sizing: border-box;
+  background-color: #1a1a1ac7;
+  border: 2px solid #272727;
+  border-radius: 20px;
+}
+
+.sentence {
+  margin: 0 0 12px;
+  color: #fff;
+  font-family: var(--font-phrase);
+  font-size: 1.25rem;
+  line-height: 1.6;
+}
+
+.sentence-translation {
+  margin: 0;
+  color: #b0b0b0;
+  font-family: var(--font-ui);
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+
+.grammars {
+  display: flex;
+  flex: 0 1 260px;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 200px;
+  box-sizing: border-box;
+}
+
+.grammar-item {
+  padding: 12px 15px;
+  background-color: #1a1a1a94;
+  border: 1px solid #272727;
+  border-radius: 12px;
+  box-shadow: -4px 0 0 var(--accent-color, var(--grammar-fallback));
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  opacity: 0.75;
+  cursor: pointer;
+  transition: opacity 0.2s ease-in-out, transform 0.2s ease-in-out, background-color 0.2s ease-in-out, border-color 0.2s ease-in-out;
+}
+
+.grammar-item:hover,
+.grammar-item.active {
+  opacity: 1;
+  transform: translateX(6px);
+  background-color: #26262ce6;
+  border-color: #383838;
+}
+
+.category-title {
+  margin: 0 0 4px;
+  color: var(--accent-color, var(--grammar-fallback));
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.grammar-desc {
+  margin: 0;
+  color: #dcdcdc;
+  line-height: 1.4;
+}
+
+.colored {
+  display: inline-block;
+  padding: 0 0.15em 0.05em;
+  color: var(--accent-color, #fff);
+  border-bottom: 2px solid var(--accent-color, var(--grammar-fallback));
+  border-radius: 0.25em;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.colored.hovered,
+.colored:hover {
+  position: relative;
+  top: -1px;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.add-dictionary {
+  margin-top: auto;
+  margin-left: auto;
+  padding: 15px;
+  background-color: rgba(107, 107, 107, 0.25);
+  border: none;
+  border-radius: 20px;
+  cursor: pointer;
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.add-dictionary:hover {
+  background-color: rgba(216, 96, 96, 0.932);
+  transform: translateY(-2px);
+}
+
+.img-button-add {
+  display: block;
+  width: 20px;
+  height: 20px;
+}

@@ -1,0 +1,70 @@
+.settings-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  align-items: center;
+}
+.settings-model-placeholder { padding: 18px 0; color: var(--settings-muted); font-size: 13px; }
+.settings-model-placeholder.is-stale { padding: 0 0 8px; }
+.settings-model-card:enabled:hover .settings-model-name,
+.settings-model-card.is-selected:enabled .settings-model-name {
+  color: #d3c3ff;
+}
+.settings-model-card {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 130px;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 0;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-align: left;
+  color: #f3f2f6;
+}
+.settings-model-card:disabled { color: #c5c5ce; cursor: default; }
+.settings-model-card.is-missing,
+.settings-model-card.is-missing .settings-model-size { color: #96959d; }
+.settings-model-card.is-installed .settings-model-name { color: #b7ebc7; }
+.settings-radio-mark { width: 16px; height: 16px; border: 1px solid #96969f; border-radius: 50%; }
+.settings-model-card:disabled .settings-radio-mark { border-color: #606066; }
+.settings-model-card.is-missing .settings-radio-mark { visibility: hidden; }
+.is-selected:enabled .settings-radio-mark { border: 5px solid var(--settings-accent); }
+.settings-model-name strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.settings-model-size { margin-left: 5px; font-size: 13px; font-weight: 400; color: var(--settings-muted); }
+.settings-model-status { display: grid; gap: 1px; min-width: 0; font-size: 13px; line-height: 1.35; }
+.settings-model-availability { color: #a4a3ab; }
+.settings-fit-badge { color: var(--settings-muted); }
+.settings-fit-badge.is-ideal { color: #a2e3b8; }
+.settings-fit-badge.is-borderline { color: #e9cc80; }
+.settings-fit-badge.is-insufficient { color: #f2a09c; }
+.settings-page .settings-model-action {
+  justify-self: end;
+  min-width: 88px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.settings-model-action.is-download { background: #30674e; color: var(--settings-download-text); }
+.settings-model-action.is-progress {
+  position: relative;
+  overflow: hidden;
+  background: var(--settings-download-track);
+  color: var(--settings-download-text);
+}
+.settings-model-action.is-progress::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  background: #32835f;
+  transform: scaleX(var(--download-progress, 0));
+  transform-origin: left;
+  transition: transform .25s linear;
+}
+.settings-model-action.is-progress span { position: relative; }
+.settings-model-action.is-delete { background: #8d444d; color: #fff1f1; }
+.settings-model-action:hover:enabled { filter: brightness(1.15); }
+.settings-model-action:disabled { opacity: .75; cursor: default; }

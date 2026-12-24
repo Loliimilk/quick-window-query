@@ -1,0 +1,35 @@
+.main-elements {
+  --capture-paper: rgb(255, 250, 242);
+  --capture-ink: #2f2a27;
+  --capture-action: #8a5d48;
+  --capture-active: #d6987f;
+  --capture-active-hover: #cb8d76;
+  --grammar-fallback: #B3A5DE;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 30px;
+  width: 100%;
+  min-width: 0;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 30px 20px;
+  box-sizing: border-box;
+}
+
+.capture-reading {
+  width: 100%;
+  min-width: 0;
+  max-width: 650px;
+}
+
+.ocr-text {
+  width: 100%;
+  min-height: 100px;
+  box-sizing: border-box;
+  color: black;
+  background-color: var(--capture-paper);
+  border: 3px solid rgb(241, 163, 163);
+  border-radius: 20px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+}

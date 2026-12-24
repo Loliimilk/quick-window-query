@@ -1,0 +1,28 @@
+@media (max-width: 950px) {
+  .settings-layout { max-width: 760px; }
+  .settings-workspace { grid-template-columns: minmax(0, 1fr); }
+  .settings-preferences { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  .settings-group-heading, .settings-preference-row.is-interval { grid-column: 1 / -1; }
+
+}
+@media (max-width: 650px) {
+  .settings-layout { --inset: 14px; padding: 20px 12px 28px; }
+  .settings-hero { margin-bottom: 18px; }
+  .settings-hero h1 { font-size: 26px; }
+  .settings-preferences { display: block; }
+  .settings-preference-row:not(.is-interval) { grid-template-columns: minmax(0, 1fr) 46%; align-items: center; }
+  .settings-model-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .settings-model-card { grid-template-columns: 16px minmax(0, 1fr); gap: 2px 10px; padding-block: 10px; }
+  .settings-radio-mark { grid-row: span 2; }
+  .settings-model-status { grid-column: 2; }
+  .settings-page .settings-model-action { min-height: 38px; }
+  .settings-hardware summary { flex-wrap: wrap; gap: 6px; }
+  .settings-hardware-preview { margin-left: auto; }
+  .settings-hardware-facts > div { grid-template-columns: 1fr; gap: 3px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .settings-page button, .settings-language-input {
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  }
+}

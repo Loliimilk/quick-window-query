@@ -1,0 +1,70 @@
+.settings-page {
+  --settings-caption: #b9bac2;
+  --settings-slider-thumb: #f5f5f7;
+  --settings-download-text: #f1f8f3;
+  --settings-download-track: #204638;
+  --settings-accent: #b7a0f4;
+  --settings-line: rgba(255, 255, 255, 0.12);
+  --settings-muted: #c9c7d0;
+  color: #f0eff3;
+  font: 400 15px/1.5 var(--font-ui);
+  align-items: flex-start;
+  justify-content: flex-start;
+  color-scheme: dark;
+}
+.settings-page *, .settings-page *::before, .settings-page *::after { box-sizing: border-box; }
+.settings-page button, .settings-page select { font: inherit; }
+.settings-page button, .settings-page summary { cursor: pointer; }
+.settings-page p, .settings-page h1, .settings-page h2, .settings-page h3 { margin: 0; }
+.settings-page svg {
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.settings-page :is(button, select, input, summary):focus-visible {
+  outline: 2px solid var(--settings-accent);
+  outline-offset: 3px;
+}
+.settings-page ::selection { background: #61577f; color: #fff; }
+.settings-layout {
+  --surface: #272729;
+  --inset: 20px;
+  --settings-line: #ffffff20;
+  width: 100%;
+  max-width: 1140px;
+  margin-inline: auto;
+  padding: clamp(24px, 4vw, 48px) 28px;
+}
+.settings-hero { margin: 0 0 24px calc(var(--inset) / 2); }
+.settings-hero h1 { font-size: 30px; font-weight: 650; letter-spacing: -.025em; line-height: 1.2; }
+.settings-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(462px, 3fr);
+  align-items: stretch;
+  gap: 20px;
+}
+.settings-workspace:has(.settings-hardware[open]) { align-items: start; }
+.settings-layout h2 {
+  color: #f5f3f8;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: -.01em;
+}
+.settings-group {
+  background: var(--surface);
+  padding: 18px var(--inset) 0;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px #ffffff15;
+  min-width: 0;
+}
+.settings-layout .settings-group-heading, .settings-model-heading { margin-bottom: 8px; }
+.settings-preference-row { display: grid; gap: 6px; padding-block: 10px 12px; }
+.settings-preference-label { font-size: 14px; color: #e6e3eb; }
+.settings-preference-row.is-interval { padding-block: 14px; margin-top: 6px; }
+.settings-preference-row.is-interval, .settings-model-row + .settings-model-row, .settings-hardware {
+  box-shadow: inset 0 1px var(--settings-line);
+}
