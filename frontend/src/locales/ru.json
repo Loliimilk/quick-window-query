@@ -322,6 +322,15 @@
       }
     },
     "home": {
+      "captureModel": "Модель",
+      "translationStyle": {
+        "shortLabel": "Стиль",
+        "label": "Стиль перевода",
+        "auto": "Авто",
+        "academic": "Научный",
+        "literary": "Литературный",
+        "conversational": "Разговорный"
+      },
       "retryTranslation": "Повторить перевод",
       "translating": "Перевожу локальной моделью…",
       "translationFailed": "Не удалось перевести распознанный текст.",

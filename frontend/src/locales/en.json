@@ -318,6 +318,15 @@
       }
     },
     "home": {
+      "captureModel": "Model",
+      "translationStyle": {
+        "shortLabel": "Style",
+        "label": "Translation style",
+        "auto": "Auto",
+        "academic": "Academic",
+        "literary": "Literary",
+        "conversational": "Conversational"
+      },
       "retryTranslation": "Retry translation",
       "translating": "Translating with the local model…",
       "translationFailed": "Could not translate the recognized text.",

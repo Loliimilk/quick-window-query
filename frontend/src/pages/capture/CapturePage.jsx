@@ -5,7 +5,10 @@ import data from './phrase.json'
 import noteIcon from '../../assets/note.svg'
 import captureIcon from '../../assets/capture.svg'
 import { getGrammarCategory } from '../../grammar/categories.js'
-import { readSettings } from '../../features/settings/settingsStore.js'
+import { localLlmModels, modelDisplayName } from '../../features/settings/modelCatalog.js'
+import { readModelCache } from '../../features/settings/hardwareCache.js'
+import { requestModelInventory } from '../settings/hooks/useModelInventory.js'
+import { preferredInstalledModel, readSettings, writeSettings } from '../../features/settings/settingsStore.js'
 
 const translationCache = new Map()
 const translationRequests = new Map()
@@ -119,6 +122,42 @@ function SentenceBlock({ sentence, onAddPhraseToNotes }) {
         })}
       </div>
     </div>
+  )
+}
+
+const styles = ['auto', 'academic', 'literary', 'conversational']
+
+function CaptureChoice({ label, value, options, onChange, model = false }) {
+  const menu = useRef(null)
+  const close = () => {
+    menu.current.open = false
+    menu.current.querySelector('summary').focus()
+  }
+
+  return (
+    <details className="capture-style-menu" ref={menu}
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+      }}
+      onKeyDown={event => { if (event.key === 'Escape') close() }}>
+      <summary className="capture-style-choice">
+        {label}
+        <span aria-hidden="true" className="capture-style-dot">·</span>
+        <span className="capture-style-current">{options.find(item => item.value === value)?.label}</span>
+      </summary>
+      <div className="capture-style-options">
+        {options.map(item => (
+          <button type="button" key={item.value} disabled={item.disabled}
+            aria-pressed={item.value === value && !item.disabled}
+            onClick={() => {
+              close()
+              if (value !== item.value) onChange(item.value)
+            }}>
+            <span className={model ? 'capture-model-option-label' : undefined}>{item.label}</span>
+          </button>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -279,11 +318,31 @@ function CapturePage({ onAddPhraseToNotes }) {
   const recognizedText = ocrResult
     ? (ocrResult.lines?.length ? ocrResult.lines.join('\n') : ocrResult.text || '')
     : ''
-  const [{ localLlmModel, targetLanguage }] = useState(readSettings)
+  const [settings, setSettings] = useState(readSettings)
+  const { localLlmModel, targetLanguage } = settings
+  const [translationStyle, setTranslationStyle] = useState('auto')
+  const [installed, setInstalled] = useState(() => readModelCache()?.filter(item => item.available).map(item => item.id) ?? [])
+
+  useEffect(() => {
+    let cancelled = false
+    requestModelInventory().then(inventory => {
+      if (cancelled) return
+      const available = inventory.models.filter(item => item.available).map(item => item.id)
+      setInstalled(available)
+      const preferred = preferredInstalledModel(inventory, available)
+      if (preferred && !available.includes(localLlmModel)) {
+        const next = { ...settings, localLlmModel: preferred }
+        writeSettings(next, { automatic: true })
+        setSettings(next)
+      }
+    }).catch(() => { /* Keep the last known inventory if the service is offline. */ })
+    return () => { cancelled = true }
+  }, [localLlmModel, settings])
+
   const [stableText, setStableText] = useState('')
   const [translationState, setTranslationState] = useState(null)
   const shouldTranslate = Boolean(recognizedText.trim())
-  const translationKey = `${targetLanguage}:${localLlmModel}\u0000${recognizedText}`
+  const translationKey = `${targetLanguage}:${localLlmModel}:${translationStyle}\u0000${recognizedText}`
   const currentTranslation = translationState?.key === translationKey ? translationState
     : translationCache.get(translationKey) ?? null
   const translationResult = shouldTranslate ? currentTranslation?.result : null
@@ -311,7 +370,7 @@ function CapturePage({ onAddPhraseToNotes }) {
         method: 'POST',
         signal: request.controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: localLlmModel, text: recognizedText, target_language: targetLanguage })
+        body: JSON.stringify({ translation_style: translationStyle, model: localLlmModel, text: recognizedText, target_language: targetLanguage })
       })
         .then(async response => {
           if (!response.ok) {
@@ -353,7 +412,7 @@ function CapturePage({ onAddPhraseToNotes }) {
     return () => {
       cancelled = true
     }
-  }, [shouldTranslate, stableText, translationKey, recognizedText, localLlmModel, currentTranslation, targetLanguage, t])
+  }, [shouldTranslate, stableText, translationKey, recognizedText, localLlmModel, currentTranslation, targetLanguage, translationStyle, t])
 
   const visibleWords = (isOn ? data.phrase.translation : data.phrase.original).split(' ')
   const captureLabel = isCapturing
@@ -365,62 +424,78 @@ function CapturePage({ onAddPhraseToNotes }) {
       <div className="main-elements">
         {serviceError && <p className="capture-error" role="alert">{serviceError}</p>}
 
-        <div className="ocr-text">
-          <div className="ocr-toolbar">
-            {showSample && (
-              <label className="language-switch">
-                <input
-                  type="checkbox"
-                  checked={isOn}
-                  onChange={() => setIsOn(value => !value)}
-                  aria-label={t('languageSwitch.aria', {
-                    source: t('languages.english'),
-                    target: t('languages.russian')
-                  })}
-                />
+        <div className="capture-reading">
+          <div className="ocr-text">
+            <div className="ocr-toolbar">
+              {showSample && (
+                <label className="language-switch">
+                  <input
+                    type="checkbox"
+                    checked={isOn}
+                    onChange={() => setIsOn(value => !value)}
+                    aria-label={t('languageSwitch.aria', {
+                      source: t('languages.english'),
+                      target: t('languages.russian')
+                    })}
+                  />
 
-                <span className="language-slider">
-                  <span className="language-option language-left">EN</span>
-                  <span className="language-option language-right">RU</span>
-                </span>
-              </label>
-            )}
-
-            <button
-              type="button"
-              className={`capture-button ${isCapturing ? 'is-capturing' : ''}`}
-              onClick={toggleCapture}
-              disabled={isBusy || (!isCapturing && isProcessing)}
-              aria-label={captureLabel}
-              aria-pressed={isCapturing}
-            >
-              <img src={captureIcon} alt="" aria-hidden="true" className="capture-icon" />
-              <span className="capture-label">{captureLabel}</span>
-            </button>
-          </div>
-
-          <div className="default-text">
-            {(isCapturing || isProcessing) && !ocrResult && (
-              <p className="text-inner">
-                {hasBounds
-                  ? t('pages.home.waitingForOCR')
-                  : t('pages.home.waitingForBounds')}
-              </p>
-            )}
-            {ocrResult && (
-              <p className="text-inner ocr-result">
-                {recognizedText || t('pages.home.noTextFound')}
-              </p>
-            )}
-            {showSample && (
-              <div key={isOn ? 'translated' : 'original'} className="text-inner">
-                {visibleWords.map((word, i) => (
-                  <span key={i} className="word" onClick={() => console.log(word)}>
-                    {word}{' '}
+                  <span className="language-slider">
+                    <span className="language-option language-left">EN</span>
+                    <span className="language-option language-right">RU</span>
                   </span>
-                ))}
-              </div>
-            )}
+                </label>
+              )}
+
+              <button
+                type="button"
+                className={`capture-button ${isCapturing ? 'is-capturing' : ''}`}
+                onClick={toggleCapture}
+                disabled={isBusy || (!isCapturing && isProcessing)}
+                aria-label={captureLabel}
+                aria-pressed={isCapturing}
+              >
+                <img src={captureIcon} alt="" aria-hidden="true" className="capture-icon" />
+                <span className="capture-label">{captureLabel}</span>
+              </button>
+            </div>
+
+            <div className="default-text">
+              {(isCapturing || isProcessing) && !ocrResult && (
+                <p className="text-inner">
+                  {hasBounds
+                    ? t('pages.home.waitingForOCR')
+                    : t('pages.home.waitingForBounds')}
+                </p>
+              )}
+              {ocrResult && (
+                <p className="text-inner ocr-result">
+                  {recognizedText || t('pages.home.noTextFound')}
+                </p>
+              )}
+              {showSample && (
+                <div key={isOn ? 'translated' : 'original'} className="text-inner">
+                  {visibleWords.map((word, i) => (
+                    <span key={i} className="word" onClick={() => console.log(word)}>
+                      {word}{' '}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="capture-style">
+            <CaptureChoice label={t('pages.home.translationStyle.shortLabel')}
+              value={translationStyle} onChange={setTranslationStyle}
+              options={styles.map(value => ({ value, label: t('pages.home.translationStyle.' + value) }))} />
+            <CaptureChoice model label={t('pages.home.captureModel')} value={localLlmModel}
+              options={localLlmModels.map(model => ({
+                value: model.value, label: modelDisplayName(model, t), disabled: !installed.includes(model.value)
+              }))}
+              onChange={value => {
+                const next = { ...settings, localLlmModel: value }
+                writeSettings(next)
+                setSettings(next)
+              }} />
           </div>
         </div>
 
