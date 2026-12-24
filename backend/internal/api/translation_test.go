@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"backend/internal/capture"
 )
@@ -45,6 +48,43 @@ func TestTranslatePreservesOCRLinesAndOptions(t *testing.T) {
 	body := request(t, s, "POST", "/translate", `{"model":"qwen2.5","translation_style":"literary","target_language":"ru"}`, http.StatusOK)
 	if body != reply {
 		t.Fatalf("unexpected translation: %s", body)
+	}
+}
+
+func TestTranslationCancellationReachesModelService(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	serveModels(t, func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-time.After(5 * time.Second):
+			t.Error("model service still running after cancellation")
+		}
+	})
+	s := NewServer(capture.NewScreenCapture())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest("POST", "/translate", strings.NewReader(`{"model":"qwen2.5","text":"Hi"}`)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.mux.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-started:
+		cancel()
+	case <-time.After(2 * time.Second):
+		t.Fatal("translation did not reach service")
+	}
+	for _, signal := range []chan struct{}{stopped, done} {
+		select {
+		case <-signal:
+		case <-time.After(2 * time.Second):
+			t.Fatal("translation did not stop")
+		}
 	}
 }
 

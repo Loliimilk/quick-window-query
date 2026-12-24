@@ -1,9 +1,11 @@
+import asyncio
 import json
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from threading import Event
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 
@@ -20,11 +22,116 @@ class TranslationTests(unittest.IsolatedAsyncioTestCase):
         self.model = self.runtime.Llama.return_value
         for override in (
             patch.object(service, "MODELS_DIR", root),
+            patch.object(service, "translations", service.TranslationQueue()),
             patch.dict(sys.modules, {"llama_cpp": self.runtime}),
             patch.dict(service.os.environ, {"QWQ_LLM_GPU_LAYERS": "0"}),
         ):
             override.start()
             self.addCleanup(override.stop)
+
+    async def test_disconnect_interrupts_decode_and_releases_model(self):
+        self.model_file.touch()
+        self.runtime.ggml_abort_callback.side_effect = lambda fn: fn
+        started, closed = Event(), Event()
+        self.model.close.side_effect = closed.set
+
+        def decode(**kwargs):
+            abort = self.runtime.llama_set_abort_callback.call_args.args[1]
+            started.set()
+            for _ in range(200):
+                if abort(None):
+                    raise RuntimeError("decode aborted")
+                closed.wait(0.01)
+            raise AssertionError("decode continued after disconnect")
+
+        self.model.create_chat_completion.side_effect = decode
+        disconnected = asyncio.Event()
+
+        async def receive():
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        request = Mock(receive=AsyncMock(side_effect=receive))
+        task = asyncio.create_task(service.translate(service.TranslationRequest(text="Hello"), request))
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        disconnected.set()
+        with self.assertRaises(HTTPException) as error:
+            await asyncio.wait_for(task, 1)
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertTrue(await asyncio.to_thread(closed.wait, 1))
+        self.model.close.assert_called_once_with()
+
+    async def test_only_latest_replacement_runs_after_busy_worker_exits(self):
+        started, release = Event(), Event()
+        calls = []
+
+        def translate(text, *, job):
+            calls.append(text)
+            if text == "first":
+                started.set()
+                release.wait(3)
+                job.check()
+            return text
+
+        queue = service.translations
+        first = asyncio.create_task(queue.submit(None, translate, "first"))
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        try:
+            middle = asyncio.create_task(queue.submit(None, translate, "middle"))
+            last = asyncio.create_task(queue.submit(None, translate, "last"))
+            for task in (first, middle):
+                with self.assertRaises(HTTPException) as error:
+                    await asyncio.wait_for(task, 1)
+                self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual(calls, ["first"])
+        finally:
+            release.set()
+        self.assertEqual(await asyncio.wait_for(last, 1), "last")
+        self.assertEqual(calls, ["first", "last"])
+
+    async def test_cancellation_during_load_skips_generation(self):
+        self.model_file.touch()
+        started, release, closed = Event(), Event(), Event()
+
+        def load(**kwargs):
+            started.set()
+            release.wait(3)
+            return self.model
+
+        self.runtime.Llama.side_effect = load
+        self.model.close.side_effect = closed.set
+        task = asyncio.create_task(service.translate(service.TranslationRequest(text="Hello")))
+        try:
+            self.assertTrue(await asyncio.to_thread(started.wait, 1))
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        finally:
+            release.set()
+        self.assertTrue(await asyncio.to_thread(closed.wait, 1))
+        self.model.create_chat_completion.assert_not_called()
+
+    async def test_disconnected_replacement_never_starts(self):
+        started, release = Event(), Event()
+
+        def busy(*, job):
+            started.set()
+            release.wait(3)
+
+        queue = service.translations
+        first = asyncio.create_task(queue.submit(None, busy))
+        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+        skipped = Mock()
+        request = Mock(receive=AsyncMock(return_value={"type": "http.disconnect"}))
+        try:
+            with self.assertRaises(HTTPException):
+                await asyncio.wait_for(queue.submit(request, skipped), 1)
+            with self.assertRaises(HTTPException):
+                await first
+        finally:
+            release.set()
+        await asyncio.wait_for(queue._worker, 1)
+        skipped.assert_not_called()
 
     async def test_empty_input_and_missing_file_never_load_weights(self):
         for text, status in [("  ", 400), ("Hello", 503)]:

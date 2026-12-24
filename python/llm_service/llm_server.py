@@ -16,8 +16,13 @@ from tempfile import NamedTemporaryFile
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.concurrency import run_in_threadpool
+from fastapi import Request as HTTPRequest
 from pydantic import BaseModel, Field
+
+if __package__:
+    from .translation_queue import TranslationQueue
+else:
+    from translation_queue import TranslationQueue
 
 
 MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
@@ -41,6 +46,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="QwQ local translation", lifespan=lifespan)
+translations = TranslationQueue()
 MODEL_FILES = {
     "qwen2.5": "qwen2.5.gguf",
     "llama3.1": "llama3.1.gguf",
@@ -68,16 +74,8 @@ SYSTEM_PROMPT = (
     "Do not add facts that are absent from the source."
 )
 model_lock = Lock()
+model_file_locks = {name: Lock() for name in MODEL_FILES}
 loaded_model = None
-loaded_name = None
-loaded_context = None
-
-
-def unload_model():
-    global loaded_model, loaded_name, loaded_context
-    if loaded_model is not None:
-        loaded_model.close()
-    loaded_model = loaded_name = loaded_context = None
 
 
 class TranslationRequest(BaseModel):
@@ -226,7 +224,7 @@ def download_model(model, destination, cancel_event):
                 with jobs_lock:
                     if model_download_responses.get(model) is response:
                         model_download_responses.pop(model, None)
-        with model_lock:
+        with model_file_locks[model]:
             if cancel_event.is_set():
                 raise InterruptedError("Model download cancelled")
             if not destination.exists():
@@ -309,47 +307,53 @@ def manage_model(request: ModelAction):
                 Thread(target=download_model, args=(model, destination, cancel_event), daemon=True).start()
             return {"ok": True}
 
+        file_lock = model_file_locks[model]
+        if not file_lock.acquire(blocking=False):
+            raise HTTPException(409, "Model in use. Try again after translation finishes.")
         try:
-            with model_lock:
-                if loaded_name == model and loaded_model is not None:
-                    unload_model()
-                destination.unlink(missing_ok=True)
+            destination.unlink(missing_ok=True)
         except OSError as error:
             raise HTTPException(409, "Could not delete the model file.") from error
+        finally:
+            file_lock.release()
         model_jobs.pop(model, None)
     return {"ok": True}
 
 
-def run_local_model(model_name, run, *, context_size=4096):
-    global loaded_model, loaded_name, loaded_context
+def run_local_model(model_name, run, *, context_size=4096, job=None):
+    global loaded_model
 
     model_path = MODELS_DIR / MODEL_FILES[model_name]
-    if not model_path.is_file():
-        raise HTTPException(
-            status_code=503,
-            detail=f"Model not found: models/{model_path.name}. Put a GGUF model there.",
-        )
-
-    try:
-        from llama_cpp import Llama
-    except ImportError as error:
-        raise HTTPException(
-            status_code=503,
-            detail="Local LLM is not installed. Install the local translation service dependencies.",
-        ) from error
-
-    with model_lock:
+    with model_lock, model_file_locks[model_name]:
+        if job:
+            job.check()
+        if not model_path.is_file():
+            raise HTTPException(
+                status_code=503,
+                detail=f"Model not found: models/{model_path.name}. Put a GGUF model there.",
+            )
         try:
-            if loaded_name != model_name or loaded_context != context_size:
-                unload_model()
-                loaded_model = Llama(
-                    model_path=str(model_path),
-                    n_ctx=context_size,
-                    n_gpu_layers=int(os.getenv("QWQ_LLM_GPU_LAYERS", "0")),
-                    verbose=False,
-                )
-                loaded_name = model_name
-                loaded_context = context_size
+            import llama_cpp
+        except ImportError as error:
+            raise HTTPException(
+                status_code=503,
+                detail="Local LLM is not installed. Install the local translation service dependencies.",
+            ) from error
+
+        try:
+            if job:
+                job.check()
+            loaded_model = llama_cpp.Llama(
+                model_path=str(model_path),
+                n_ctx=context_size,
+                n_gpu_layers=int(os.getenv("QWQ_LLM_GPU_LAYERS", "0")),
+                verbose=False,
+            )
+            if job:
+                job.check()
+                # Keep the C callback alive until the context is closed in finally.
+                abort = llama_cpp.ggml_abort_callback(lambda _: job.stopped.is_set())
+                llama_cpp.llama_set_abort_callback(loaded_model.ctx, abort, None)
             return run(loaded_model)
         except (ValueError, KeyError, TypeError) as error:
             raise HTTPException(status_code=502, detail="Model returned an invalid translation.") from error
@@ -358,10 +362,12 @@ def run_local_model(model_name, run, *, context_size=4096):
         except Exception as error:
             raise HTTPException(status_code=503, detail="Could not run the selected local model.") from error
         finally:
-            unload_model()
+            model, loaded_model = loaded_model, None
+            if model is not None:
+                model.close()
 
 
-def translate_text(text: str, model_name: str, target_language="ru", translation_style="auto"):
+def translate_text(text: str, model_name: str, target_language="ru", translation_style="auto", *, job=None):
     def translate_with(model):
         completion = model.create_chat_completion(
             messages=[
@@ -378,12 +384,14 @@ def translate_text(text: str, model_name: str, target_language="ru", translation
             raise ValueError("missing translation")
         return {"translation": translation.strip()}
 
-    return run_local_model(model_name, translate_with)
+    return run_local_model(model_name, translate_with, job=job)
 
 
 @app.post("/translate")
-async def translate(request: TranslationRequest):
+async def translate(request: TranslationRequest, http_request: HTTPRequest = None):
     text = request.text.strip()
     if not text:
         raise HTTPException(status_code=400, detail="No OCR text to translate.")
-    return await run_in_threadpool(translate_text, text, request.model, request.target_language, request.translation_style)
+    return await translations.submit(
+        http_request, translate_text, text, request.model, request.target_language, request.translation_style,
+    )

@@ -1,5 +1,6 @@
 import io
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -33,6 +34,19 @@ class DownloadTests(unittest.TestCase):
 
     def manage(self, action):
         return service.manage_model(service.ModelAction(model=self.model, action=action))
+
+    def test_busy_delete_does_not_block_inventory_or_delete_later(self):
+        self.destination.write_bytes(self.payload)
+        with ThreadPoolExecutor(max_workers=2) as pool, service.model_file_locks[self.model]:
+            deletion = pool.submit(self.manage, "delete")
+            with self.assertRaises(HTTPException) as error:
+                deletion.result(timeout=1)
+            self.assertEqual(error.exception.status_code, 409)
+            inventory = pool.submit(service.list_models).result(timeout=1)
+            self.assertEqual(inventory["default_model"], self.model)
+        self.assertEqual(self.destination.read_bytes(), self.payload)
+        self.manage("delete")
+        self.assertFalse(self.destination.exists())
 
     def download(self, response, cancel=None):
         response.headers = {"Content-Length": str(len(self.payload))}
