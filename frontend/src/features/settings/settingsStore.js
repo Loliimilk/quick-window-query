@@ -1,3 +1,5 @@
+import { localLlmModels } from './modelCatalog.js'
+
 const STORAGE_KEY = 'qwq.settings.v1'
 const STORAGE_STATUS_EVENT = 'qwq-settings-storage-status'
 let settingsStorageStatus = null
@@ -41,7 +43,7 @@ let captureSettingsRevision = 0
 
 const allowedValues = {
   translationMode: ['llm'],
-  localLlmModel: ['llama3.1', 'qwen2.5', 'gemma2']
+  localLlmModel: localLlmModels.map(model => model.value)
 }
 
 export function preferredInstalledModel(inventory, available) {
