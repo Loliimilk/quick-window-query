@@ -5,6 +5,27 @@ import data from './phrase.json'
 import noteIcon from '../../assets/note.svg'
 import captureIcon from '../../assets/capture.svg'
 import { getGrammarCategory } from '../../grammar/categories.js'
+import { readSettings } from '../../features/settings/settingsStore.js'
+
+const translationCache = new Map()
+const translationRequests = new Map()
+const MAX_TRANSLATION_CACHE_ENTRIES = 12
+
+function rememberTranslation(entry) {
+  translationCache.delete(entry.key)
+  translationCache.set(entry.key, entry)
+  if (translationCache.size > MAX_TRANSLATION_CACHE_ENTRIES) {
+    translationCache.delete(translationCache.keys().next().value)
+  }
+}
+
+function cancelOtherTranslations(key) {
+  for (const [pendingKey, request] of translationRequests) {
+    if (pendingKey === key) continue
+    translationRequests.delete(pendingKey)
+    request.controller.abort()
+  }
+}
 
 function Highlight({ text, color, category, isHovered, onEnter, onLeave }) {
   return (
@@ -246,6 +267,82 @@ function CapturePage({ onAddPhraseToNotes }) {
   const recognizedText = ocrResult
     ? (ocrResult.lines?.length ? ocrResult.lines.join('\n') : ocrResult.text || '')
     : ''
+  const [{ localLlmModel, targetLanguage }] = useState(readSettings)
+  const [stableText, setStableText] = useState('')
+  const [translationState, setTranslationState] = useState(null)
+  const shouldTranslate = Boolean(recognizedText.trim())
+  const translationKey = `${targetLanguage}:${localLlmModel}\u0000${recognizedText}`
+  const currentTranslation = translationState?.key === translationKey ? translationState
+    : translationCache.get(translationKey) ?? null
+  const translationResult = shouldTranslate ? currentTranslation?.result : null
+  const translationError = shouldTranslate ? currentTranslation?.error : ''
+  const isTranslating = shouldTranslate && !currentTranslation
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setStableText(recognizedText), 1200)
+    return () => window.clearTimeout(timer)
+  }, [recognizedText])
+
+  useEffect(() => {
+    if (stableText !== recognizedText) return
+    // Keep an identical request alive across tab changes, supersede it only after OCR settles.
+    if (recognizedText) cancelOtherTranslations(translationKey)
+    if (!shouldTranslate || currentTranslation) return
+
+    let cancelled = false
+    let request = translationRequests.get(translationKey)
+    if (!request) {
+      request = { key: translationKey, controller: new AbortController(), promise: null }
+      translationRequests.set(translationKey, request)
+      const timeout = window.setTimeout(() => request.controller.abort(), 600_000)
+      request.promise = fetch('/api/translate', {
+        method: 'POST',
+        signal: request.controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: localLlmModel, text: recognizedText, target_language: targetLanguage })
+      })
+        .then(async response => {
+          if (!response.ok) {
+            const errorKey = response.status === 503 ? 'localLlmUnavailable'
+              : response.status === 422 ? 'translationTooLong'
+                : response.status === 502 ? 'translationInvalid' : 'translationFailed'
+            throw new Error(t(`pages.home.${errorKey}`))
+          }
+          return response.json()
+        })
+        .then(result => {
+          if (typeof result?.translation !== 'string' || !result.translation.trim()) {
+            throw new Error(t('pages.home.translationInvalid'))
+          }
+          const entry = { key: translationKey, result, error: '' }
+          if (!request.controller.signal.aborted) rememberTranslation(entry)
+          return entry
+        })
+        .catch(error => {
+          const entry = {
+            key: translationKey,
+            result: null,
+            error: request.controller.signal.aborted || !(error instanceof Error) ? t('pages.home.translationFailed') : error.message
+          }
+          return entry
+        })
+        .finally(() => {
+          window.clearTimeout(timeout)
+          if (translationRequests.get(translationKey) === request) {
+            translationRequests.delete(translationKey)
+          }
+        })
+    }
+    request.promise.then(entry => {
+      if (cancelled) return
+      setTranslationState(entry)
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [shouldTranslate, stableText, translationKey, recognizedText, localLlmModel, currentTranslation, targetLanguage, t])
+
   const visibleWords = (isOn ? data.phrase.translation : data.phrase.original).split(' ')
   const captureLabel = isCapturing
     ? t('pages.home.captureButton.active')
@@ -314,6 +411,17 @@ function CapturePage({ onAddPhraseToNotes }) {
             )}
           </div>
         </div>
+
+        {isTranslating && <p className="capture-llm-status" role="status">{t('pages.home.translating')}</p>}
+        {translationError && (
+          <div className="capture-error">
+            <p role="alert">{translationError}</p>
+            <button type="button" className="capture-translation-retry" onClick={() => setTranslationState(null)}>
+              {t('pages.home.retryTranslation')}
+            </button>
+          </div>
+        )}
+        {translationResult && <p className="capture-llm-translation">{translationResult.translation}</p>}
 
         {showSample && (
           <div className="explanations">
