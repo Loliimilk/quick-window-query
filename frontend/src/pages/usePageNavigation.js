@@ -2,9 +2,9 @@ import { useRef, useState } from 'react'
 import CapturePage from './capture/CapturePage.jsx'
 
 const loaders = {
-  note: () => import('./note/NotePage.jsx'),
-  settings: () => import('./settings/settings.jsx'),
-  directory: () => import('./dictionary/dictionary.jsx')
+  note: () => import('./notes/NotesPage.jsx'),
+  settings: () => import('./settings/SettingsPage.jsx'),
+  directory: () => import('./dictionary/DictionaryPage.jsx')
 }
 
 export function usePageNavigation() {

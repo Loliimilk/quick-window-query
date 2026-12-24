@@ -12,16 +12,7 @@ import { NotesExplorer } from './components/NotesExplorer.jsx'
 import { NotesImportDialog } from './components/NotesImportDialog.jsx'
 import { NotesDeleteDialog } from './components/NotesDeleteDialog.jsx'
 import { SplitDivider, WorkspacePane } from './components/WorkspacePane.jsx'
-import './styles/note.css'
-import './styles/explorer.css'
-import './styles/workspace.css'
-import './styles/editor.css'
-import './styles/markdown.css'
-import './styles/markdownMenu.css'
-import './styles/links.css'
-import './styles/canvas.css'
-import './styles/graph.css'
-import './styles/responsive.css'
+import './NotesPage.css'
 
 function readLayout() {
   try {
@@ -32,7 +23,7 @@ function readLayout() {
   }
 }
 
-function NotePage(props) {
+function NotesPage(props) {
   const { t } = useTranslation()
   const [initial, setInitial] = useState(readLayout)
   if (!initial) {
@@ -218,4 +209,4 @@ function Notebook({
   )
 }
 
-export default NotePage
+export default NotesPage

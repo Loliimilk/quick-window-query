@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 
-function Dictionary() {
+function DictionaryPage() {
     const { t } = useTranslation()
 
     return (
@@ -10,4 +10,4 @@ function Dictionary() {
     )
 }
 
-export default Dictionary
+export default DictionaryPage

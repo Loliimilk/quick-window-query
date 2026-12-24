@@ -2,14 +2,14 @@ import { useTranslation } from 'react-i18next'
 import './Sidebar.css'
 
 import captureIcon from '../../assets/capture.svg'
-import noteIcon from '../../assets/note.svg'
-import directoryIcon from '../../assets/directory.svg'
-import settingsIcon from '../../assets/setting.svg'
+import notesIcon from '../../assets/notes.svg'
+import dictionaryIcon from '../../assets/dictionary.svg'
+import settingsIcon from '../../assets/settings.svg'
 
 const tabs = [
   { id: 'logo', icon: captureIcon, translationKey: 'navigation.home' },
-  { id: 'note', icon: noteIcon, translationKey: 'navigation.notes' },
-  { id: 'directory', icon: directoryIcon, translationKey: 'navigation.dictionary' },
+  { id: 'note', icon: notesIcon, translationKey: 'navigation.notes' },
+  { id: 'directory', icon: dictionaryIcon, translationKey: 'navigation.dictionary' },
   { id: 'settings', icon: settingsIcon, translationKey: 'navigation.settings' },
 ]
 

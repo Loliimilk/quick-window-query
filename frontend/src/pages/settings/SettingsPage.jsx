@@ -6,9 +6,9 @@ import ModelActionDialog from './components/ModelActionDialog.jsx'
 import ModelPicker from './components/ModelPicker.jsx'
 import useHardwareScan from './hooks/useHardwareScan.js'
 import useModelInventory from './hooks/useModelInventory.js'
-import './settings.css'
+import './SettingsPage.css'
 
-export default function Settings({ captureSyncState, onIntervalChange }) {
+export default function SettingsPage({ captureSyncState, onIntervalChange }) {
   const { t, i18n } = useTranslation()
   const [settings, setSettings] = useState(() => readSettings())
   const [modelActionConfirmation, setModelActionConfirmation] = useState(null)

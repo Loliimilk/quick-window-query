@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import noteIcon from '../../../assets/note.svg'
+import notesIcon from '../../../assets/notes.svg'
 import { getGrammarCategory } from '../../../grammar/categories.js'
 
 function Highlight({ text, color, category, isHovered, onEnter, onLeave }) {
@@ -71,7 +71,7 @@ export default function SentenceBlock({ sentence, onAddPhraseToNotes }) {
           aria-label={t('pages.home.addNote')}
           title={t('pages.home.addNote')}
         >
-          <img src={noteIcon} alt={t('common.note')} className="img-button-add" />
+          <img src={notesIcon} alt={t('common.note')} className="img-button-add" />
         </button>
       </div>
 
