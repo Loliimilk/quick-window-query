@@ -3,6 +3,7 @@ import { localLlmModels } from './modelCatalog.js'
 const STORAGE_KEY = 'qwq.settings.v1'
 const STORAGE_STATUS_EVENT = 'qwq-settings-storage-status'
 let settingsStorageStatus = null
+let unsavedSettings = null
 
 function updateSettingsStorageStatus(status) {
   if (settingsStorageStatus === status) return
@@ -47,7 +48,7 @@ const allowedValues = {
 }
 
 export function preferredInstalledModel(inventory, available) {
-  const local = available.filter(id => allowedValues.localLlmModel.includes(id))
+  const local = available.filter(id => localLlmModels.some(model => model.value === id))
   return local.includes(inventory.default_model) ? inventory.default_model : local[0]
 }
 
@@ -87,7 +88,7 @@ export function normalizeSettings(value) {
   const settings = value && typeof value === 'object' ? value : {}
 
   return {
-    targetLanguage: /^[a-z]{2,3}$/.test(settings.targetLanguage ?? '') ? settings.targetLanguage : defaults.targetLanguage,
+    targetLanguage: typeof settings.targetLanguage === 'string' && /^[a-z]{2,3}$/.test(settings.targetLanguage ?? '') ? settings.targetLanguage : defaults.targetLanguage,
     translationMode: normalizeChoice(settings.translationMode, defaults.translationMode, allowedValues.translationMode),
     localLlmModel: normalizeChoice(settings.localLlmModel, defaults.localLlmModel, allowedValues.localLlmModel),
     captureIntervalSeconds: clampNumber(
@@ -99,6 +100,7 @@ export function normalizeSettings(value) {
 }
 
 export function readSettings() {
+  if (unsavedSettings) return unsavedSettings
   if (typeof window === 'undefined') {
     return defaults
   }
@@ -121,13 +123,16 @@ export function readSettings() {
   }
 }
 
-export function writeSettings(settings) {
+export function writeSettings(settings, { automatic = false } = {}) {
+  if (automatic && (settingsStorageStatus === 'read' || unsavedSettings)) return false
   if (typeof window === 'undefined') {
     return false
   }
 
+  const next = normalizeSettings(settings)
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeSettings(settings)))
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+    unsavedSettings = null
     updateSettingsStorageStatus(
       settingsStorageStatus === 'read' || settingsStorageStatus === 'recovered'
         ? 'recovered'
@@ -135,6 +140,7 @@ export function writeSettings(settings) {
     )
     return true
   } catch {
+    unsavedSettings = next
     updateSettingsStorageStatus('write')
     return false
   }
@@ -152,6 +158,7 @@ export async function syncCaptureInterval(intervalSeconds) {
 
     const response = await fetch('/api/capture/settings', {
       method: 'POST',
+      signal: AbortSignal.timeout(6000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ interval_seconds: intervalSeconds })
     })

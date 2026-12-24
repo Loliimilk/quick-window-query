@@ -6,11 +6,12 @@ export default function HardwareSummary({ hardware, suitability, scanState, scan
   const graphicsCards = Array.isArray(hardware?.gpus) ? hardware.gpus : []
   const gpu = [...detectedGPUs].sort((a, b) => Number(b.total_vram_gib) - Number(a.total_vram_gib))[0]
   const gpuName = gpu?.name ?? graphicsCards[0]
+  const formatMemory = value => Number(value).toLocaleString(locale, { maximumFractionDigits: 1 })
   const cpuSummary = hardware?.cpu
     ? [
         hardware.cpu,
-        hardware.cpu_cores ? `${hardware.cpu_cores} ${t('pages.settings.hardware.cores')}` : null,
-        hardware.cpu_threads ? `${hardware.cpu_threads} ${t('pages.settings.hardware.threads')}` : null,
+        hardware.cpu_cores ? `${hardware.cpu_cores} ${t('pages.settings.hardware.cores', { count: hardware.cpu_cores })}` : null,
+        hardware.cpu_threads ? `${hardware.cpu_threads} ${t('pages.settings.hardware.threads', { count: hardware.cpu_threads })}` : null,
         hardware.cpu_max_clock_mhz ? t('pages.settings.hardware.cpuMaxClock', {
           value: (hardware.cpu_max_clock_mhz / 1000).toLocaleString(locale, { maximumFractionDigits: 1 })
         }) : null
@@ -31,7 +32,7 @@ export default function HardwareSummary({ hardware, suitability, scanState, scan
             : scanState === 'scanning'
               ? t('pages.settings.hardware.summaryScanning')
               : hardware
-                ? `${hardware.total_ram_gib} ${t('pages.settings.gib')} ${t('pages.settings.hardware.ramShort')}`
+                ? `${formatMemory(hardware.total_ram_gib)} ${t('pages.settings.gib')} ${t('pages.settings.hardware.ramShort')}`
                 : ''}
         </span>
         <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="m6 8 4 4 4-4" /></svg>
@@ -53,7 +54,7 @@ export default function HardwareSummary({ hardware, suitability, scanState, scan
             <div>
               <dt>{t('pages.settings.hardware.ram')}</dt>
               <dd>
-                {hardware.total_ram_gib} {t('pages.settings.gib')}
+                {formatMemory(hardware.total_ram_gib)} {t('pages.settings.gib')}
               </dd>
             </div>
             <div>
@@ -67,7 +68,7 @@ export default function HardwareSummary({ hardware, suitability, scanState, scan
             {gpu?.total_vram_gib > 0 && (
               <div>
                 <dt>{t('pages.settings.hardware.totalVram')}</dt>
-                <dd>{gpu.total_vram_gib} {t('pages.settings.gib')}</dd>
+                <dd>{formatMemory(gpu.total_vram_gib)} {t('pages.settings.gib')}</dd>
               </div>
             )}
           </dl>

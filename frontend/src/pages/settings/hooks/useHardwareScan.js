@@ -8,7 +8,7 @@ let hardwareSnapshotForSession = null
 
 async function fetchHardwareSnapshot() {
   const [response, inventory] = await Promise.all([
-    fetch('/api/system-info', { cache: 'no-store' }),
+    fetch('/api/system-info', { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
     requestModelInventory().catch(() => null),
   ])
   if (!response.ok) throw new Error('System info endpoint unavailable')

@@ -8,7 +8,7 @@ const targetLanguageOptions = [
   { value: 'fr', label: 'Français' },
   { value: 'de', label: 'Deutsch' },
   { value: 'hi', label: 'हिन्दी' },
-  { value: 'id', label: 'Indonesia' },
+  { value: 'id', label: 'Bahasa Indonesia' },
   { value: 'it', label: 'Italiano' },
   { value: 'ja', label: '日本語' },
   { value: 'ko', label: '한국어' },
@@ -44,6 +44,9 @@ function LanguageSelect({ label, value, options, onChange }) {
         value={value}
         onChange={event => onChange(event.target.value)}
       >
+        {!options.some(option => option.value === value) && (
+          <option value={value}>{value.toUpperCase()}</option>
+        )}
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </select>
     </div>

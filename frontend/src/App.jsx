@@ -9,6 +9,7 @@ import Dictionary from './pages/dictionary/dictionary.jsx'
 import NotePage from './pages/note/NotePage.jsx'
 import Settings from './pages/settings/settings.jsx'
 import { useNotes } from './features/notes/useNotes.js'
+import { getLanguageStorageError } from './i18n.js'
 import { useTranslation } from 'react-i18next'
 import {
   getSettingsStorageStatus,
@@ -22,22 +23,25 @@ function App() {
   const [activeTab, setActiveTab] = useState('logo')
   const [layoutDraft, setLayoutDraft] = useState(null)
   const [openedNoteId, setOpenedNoteId] = useState(null)
-  const [settingsStorageStatus, setSettingsStorageStatus] = useState(() => {
-    readSettings()
-    return getSettingsStorageStatus()
-  })
+  const languageError = getLanguageStorageError()
+  const [intervalSeconds, setIntervalSeconds] = useState(() => readSettings().captureIntervalSeconds)
+  const [captureSyncState, setCaptureSyncState] = useState('syncing')
+  const [settingsStorageStatus, setSettingsStorageStatus] = useState(getSettingsStorageStatus)
+
+  useEffect(() => subscribeToSettingsStorageStatus(setSettingsStorageStatus), [])
 
   useEffect(() => {
-    const unsubscribe = subscribeToSettingsStorageStatus(setSettingsStorageStatus)
     let cancelled = false
     let retryTimer
     let retryDelayMs = 500
 
     const syncSavedCaptureInterval = async () => {
       try {
-        await syncCaptureInterval(readSettings().captureIntervalSeconds)
+        await syncCaptureInterval(intervalSeconds)
+        if (!cancelled) setCaptureSyncState('ready')
       } catch {
         if (cancelled) return
+        setCaptureSyncState('error')
         retryTimer = window.setTimeout(syncSavedCaptureInterval, retryDelayMs)
         retryDelayMs = Math.min(retryDelayMs * 2, 10000)
       }
@@ -47,9 +51,8 @@ function App() {
     return () => {
       cancelled = true
       window.clearTimeout(retryTimer)
-      unsubscribe()
     }
-  }, [])
+  }, [intervalSeconds])
 
   const {
     notes,
@@ -92,7 +95,7 @@ function App() {
           onReorderNote={handleReorderNote}
         />
       )
-      case 'settings':  return <Settings />
+      case 'settings':  return <Settings captureSyncState={captureSyncState} onIntervalChange={setIntervalSeconds} />
       default:          return <CapturePage onAddPhraseToNotes={addPhraseToNotes} />
     }
   }
@@ -101,6 +104,9 @@ function App() {
     <div className='app'>
       <Sidebar activeTab={activeTab} onChange={changeActiveTab} />
       <main className='content'>
+        {languageError && (
+          <div className="settings-storage-alert" role="alert">{t(`pages.settings.storage.${languageError}`)}</div>
+        )}
         {settingsStorageStatus && (
           <div className={`settings-storage-alert settings-storage-alert--${settingsStorageStatus}`} role="alert">
             {t(`pages.settings.storage.${settingsStorageStatus}`)}

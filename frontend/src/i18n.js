@@ -9,23 +9,19 @@ const supportedLanguages = [
   'ru'
 ]
 
+let languageStorageError = null
+
+export function getLanguageStorageError() {
+  return languageStorageError
+}
+
 function readSavedLanguage() {
   if (typeof window === 'undefined') return null
-
   try {
     return window.localStorage.getItem('appLanguage')
   } catch {
+    languageStorageError = 'languageRead'
     return null
-  }
-}
-
-function saveLanguage(language) {
-  if (typeof window === 'undefined') return
-
-  try {
-    window.localStorage.setItem('appLanguage', language)
-  } catch {
-    return
   }
 }
 
@@ -49,15 +45,16 @@ i18n
     }
   })
 
-function applyLanguage(language) {
+document.documentElement.lang = i18n.language
+
+i18n.on('languageChanged', language => {
   document.documentElement.lang = language
-  saveLanguage(language)
-}
-
-applyLanguage(i18n.language)
-
-i18n.on('languageChanged', (language) => {
-  applyLanguage(language)
+  try {
+    window.localStorage.setItem('appLanguage', language)
+    languageStorageError = null
+  } catch {
+    languageStorageError = 'languageWrite'
+  }
 })
 
 if (typeof window !== 'undefined') {

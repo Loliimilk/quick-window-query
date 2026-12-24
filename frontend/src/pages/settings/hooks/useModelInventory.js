@@ -10,7 +10,9 @@ export function requestModelInventory(force = false) {
     .then(async response => {
       if (!response.ok) throw new Error('Local model service unavailable')
       const inventory = await response.json()
-      if (!Array.isArray(inventory.models)) throw new Error('Invalid model inventory')
+      if (!Array.isArray(inventory.models) || !inventory.models.every(model =>
+        typeof model?.id === 'string' && typeof model.available === 'boolean'
+      )) throw new Error('Invalid model inventory')
       return inventory
     })
     .finally(() => {
@@ -24,7 +26,6 @@ function actionError(action, status) {
   if (status === 507) return 'noSpace'
   if (status === 503) return 'connection'
   if (action === 'download' && status === 502) return 'sourceInvalid'
-  if (action === 'download' && status === 409) return 'alreadyRunning'
   if (action === 'delete' && status === 409) return 'deleteFailed'
   return 'error'
 }
@@ -80,10 +81,19 @@ export default function useModelInventory(onModelsLoaded) {
     try {
       const response = await fetch('/api/llm/models', {
         method: 'POST',
+        signal: AbortSignal.timeout(30000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: model.value, action })
       })
       if (!response.ok) {
+        if (response.status === 409) {
+          setModelRevision(current => current + 1)
+          if (action === 'download') {
+            setModelJobs(current => ({ ...current, [model.value]: 'downloading' }))
+            return
+          }
+          if (action === 'cancel') return
+        }
         if (action === 'download') {
           setModelJobs(current => ({ ...current, [model.value]: null }))
         }
@@ -97,6 +107,7 @@ export default function useModelInventory(onModelsLoaded) {
         setModelJobs(current => ({ ...current, [model.value]: null }))
       }
       setModelActionError('error')
+      setModelRevision(current => current + 1)
     } finally {
       setPendingModel(null)
     }

@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { readSettings, syncCaptureInterval, writeSettings } from '../../features/settings/settingsStore.js'
+import { readSettings, writeSettings } from '../../features/settings/settingsStore.js'
 import GeneralSettings from './components/GeneralSettings.jsx'
 import ModelActionDialog from './components/ModelActionDialog.jsx'
 import ModelPicker from './components/ModelPicker.jsx'
@@ -8,40 +8,26 @@ import useHardwareScan from './hooks/useHardwareScan.js'
 import useModelInventory from './hooks/useModelInventory.js'
 import './settings.css'
 
-export default function Settings() {
+export default function Settings({ captureSyncState, onIntervalChange }) {
   const { t, i18n } = useTranslation()
   const [settings, setSettings] = useState(() => readSettings())
   const [modelActionConfirmation, setModelActionConfirmation] = useState(null)
-  const [captureSyncState, setCaptureSyncState] = useState('ready')
-  const captureSyncRevision = useRef(0)
   const latestSettings = useRef(settings)
 
-  const applyCaptureInterval = useCallback(intervalSeconds => {
-    const revision = ++captureSyncRevision.current
-    setCaptureSyncState('syncing')
-    syncCaptureInterval(intervalSeconds)
-      .then(() => {
-        if (captureSyncRevision.current === revision) setCaptureSyncState('ready')
-      })
-      .catch(() => {
-        if (captureSyncRevision.current === revision) setCaptureSyncState('error')
-      })
-  }, [])
-
-  const commitSettings = useCallback(patch => {
+  const commitSettings = useCallback((patch, options) => {
     const next = { ...latestSettings.current, ...patch }
     latestSettings.current = next
     setSettings(next)
-    writeSettings(next)
+    writeSettings(next, options)
 
     if (patch.captureIntervalSeconds != null) {
-      applyCaptureInterval(patch.captureIntervalSeconds)
+      onIntervalChange(patch.captureIntervalSeconds)
     }
-  }, [applyCaptureInterval])
+  }, [onIntervalChange])
 
   const handleModelsLoaded = useCallback((available, preferred) => {
     if (!available.includes(latestSettings.current.localLlmModel)) {
-      commitSettings({ localLlmModel: preferred })
+      commitSettings({ localLlmModel: preferred }, { automatic: true })
     }
   }, [commitSettings])
 
@@ -85,6 +71,7 @@ export default function Settings() {
       </div>
       {modelActionConfirmation && (
         <ModelActionDialog
+          locale={i18n.language}
           model={modelActionConfirmation.model}
           action={modelActionConfirmation.action}
           onClose={() => setModelActionConfirmation(null)}

@@ -16,6 +16,7 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
   const tabStopModel = selectableModels.find(model => model.value === value) ?? selectableModels[0]
 
   const handleModelKeyDown = event => {
+    if (event.target.getAttribute('role') !== 'radio') return
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
     if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
     if (!selectableModels.length) return
@@ -57,6 +58,7 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
           const missing = !available
           const progress = modelProgress[model.value]
           const availability = modelJobs[model.value] === 'checking' ? t('pages.settings.modelFiles.checking')
+            : inventoryError && modelJobs[model.value] === 'downloading' ? t('pages.settings.modelFiles.unavailable')
             : modelJobs[model.value] === 'downloading' ? t('pages.settings.modelFiles.downloading')
             : modelJobs[model.value] === 'cancelling' ? t('pages.settings.modelFiles.cancelling')
             : installed && modelFit ? t(`pages.settings.hardware.fit.${modelFit.fit}`)
@@ -66,9 +68,9 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
             <div className="settings-model-row" key={model.value}>
               <button
                 type="button"
-                className={`settings-model-card ${value === model.value ? 'is-selected' : ''} ${installed ? 'is-installed' : ''} ${missing ? 'is-missing' : ''}`}
+                className={`settings-model-card ${available && value === model.value ? 'is-selected' : ''} ${installed ? 'is-installed' : ''} ${missing ? 'is-missing' : ''}`}
                 role="radio"
-                aria-checked={value === model.value}
+                aria-checked={available && value === model.value}
                 disabled={!available}
                 tabIndex={tabStopModel?.value === model.value ? 0 : -1}
                 ref={node => { modelButtonRefs.current[model.value] = node }}
@@ -86,8 +88,10 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
               </button>
               {modelJobs[model.value] === 'checking' ? (
                 <button type="button" className="settings-model-action is-download" disabled>{t('pages.settings.modelFiles.checking')}</button>
+              ) : inventoryError && modelJobs[model.value] === 'downloading' ? (
+                <button type="button" className="settings-model-action is-download" disabled={pendingModel !== null} onClick={() => onModelAction(model, 'cancel')}>{t('pages.settings.modelFiles.cancelDownload')}</button>
               ) : modelJobs[model.value] === 'downloading' ? (
-                <button type="button" className="settings-model-action is-download is-progress" disabled={pendingModel === model.value} onClick={() => onModelAction(model, 'cancel')}
+                <button type="button" className="settings-model-action is-download is-progress" disabled={pendingModel !== null} onClick={() => onModelAction(model, 'cancel')}
                   aria-label={t('pages.settings.modelFiles.cancelDownload')}
                   style={{ '--download-progress': (progress ?? 0) / 100 }}>
                   <span>{t('pages.settings.modelFiles.cancelProgress', { progress: progress == null ? '' : ` · ${Math.floor(progress)}%` })}</span>
@@ -96,7 +100,7 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
                 <button type="button" className="settings-model-action is-delete" disabled>{t('pages.settings.modelFiles.cancelling')}</button>
               ) : (installed || missing) && (
                 <button type="button" className={installed ? 'settings-model-action is-delete' : 'settings-model-action is-download'}
-                  disabled={scanState === 'scanning' || pendingModel === model.value}
+                  disabled={inventoryError || pendingModel !== null}
                   onClick={() => onModelAction(model, installed ? 'delete' : 'download')}
                 >
                   {t(`pages.settings.modelFiles.${installed ? 'delete' : 'download'}`)}

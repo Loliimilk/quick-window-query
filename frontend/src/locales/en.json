@@ -191,6 +191,8 @@
     "settings": {
       "title": "Settings",
       "storage": {
+        "languageRead": "Could not read the saved interface language.",
+        "languageWrite": "The interface language changed for this session only. It could not be saved.",
         "read": "Could not read saved settings. Default values are being used.",
         "write": "Could not save settings. Changes will last only until QwQ restarts.",
         "recovered": "Current settings were saved. The previously stored settings could not be read."
@@ -214,7 +216,7 @@
       "secondsShort": "s",
       "captureQuickValues": "Quick interval values",
       "captureMaxSpeedHint": "No extra wait between recognition requests.",
-      "captureSyncError": "Saved locally, but the capture service could not be reached.",
+      "captureSyncError": "Could not apply the capture interval. Retrying automatically.",
       "gib": "GB",
       "hardware": {
         "title": "Computer resources",
@@ -234,8 +236,10 @@
         "ram": "System memory",
         "gpu": "Graphics card",
         "cpu": "Processor",
-        "cores": "cores",
-        "threads": "threads",
+        "cores_one": "core",
+        "cores_other": "cores",
+        "threads_one": "thread",
+        "threads_other": "threads",
         "cpuMaxClock": "max {{value}} GHz",
         "totalVram": "Total video memory",
         "unknown": "Unknown",

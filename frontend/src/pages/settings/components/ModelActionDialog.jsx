@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { modelDisplayName } from '../../../features/settings/modelCatalog.js'
 
-export default function ModelActionDialog({ model, action, onClose, onConfirm, t }) {
+export default function ModelActionDialog({ model, action, onClose, onConfirm, locale, t }) {
   const dialogRef = useRef(null)
   const [spaceCheck, setSpaceCheck] = useState({ status: 'checking' })
   const [spaceCheckAttempt, setSpaceCheckAttempt] = useState(0)
@@ -52,7 +52,7 @@ export default function ModelActionDialog({ model, action, onClose, onConfirm, t
   const missingBytes = spaceChecked ? Math.max(0, spaceCheck.required - spaceCheck.free) : 0
   const spaceReady = !isDownload || (spaceChecked && missingBytes === 0)
   const freeGiB = spaceChecked
-    ? (spaceCheck.free / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 1 })
+    ? (spaceCheck.free / 1024 ** 3).toLocaleString(locale, { maximumFractionDigits: 1 })
     : null
 
   const retrySpaceCheck = () => {
@@ -74,7 +74,7 @@ export default function ModelActionDialog({ model, action, onClose, onConfirm, t
         ? t('pages.settings.modelFiles.installDrive', { drive: spaceCheck.drive, amount: freeGiB })
         : t(`pages.settings.modelFiles.${actionKey}Description`, { model: modelName, technicalName })}</p>
       {isDownload && spaceCheck.status === 'error' && <p role="alert">{t('pages.settings.modelFiles.spaceUnknown')}</p>}
-      {isDownload && missingBytes > 0 && <p role="alert">{t('pages.settings.modelFiles.freeSpace', { amount: (Math.ceil(missingBytes / 1024 ** 3 * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) })}</p>}
+      {isDownload && missingBytes > 0 && <p role="alert">{t('pages.settings.modelFiles.freeSpace', { amount: (Math.ceil(missingBytes / 1024 ** 3 * 10) / 10).toLocaleString(locale, { maximumFractionDigits: 1, minimumFractionDigits: 1 }) })}</p>}
       <footer>
         <button type="button" className={`settings-model-confirm-action is-${action}`} disabled={!ready || !spaceReady} onClick={onConfirm}
           style={{ '--delete-delay': `${delay}ms` }}>
