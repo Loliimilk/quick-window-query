@@ -191,6 +191,42 @@ class TranslationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(error.exception.status_code, status)
         self.runtime.Llama.assert_not_called()
 
+    def test_language_codes_are_normalized_and_checked(self):
+        request = service.TranslationRequest(text="Hello", source_language="EN-us", target_language="JA")
+        self.assertEqual((request.source_language, request.target_language), ("en-us", "ja"))
+        for field in ("source_language", "target_language"):
+            for value in ("", "en--US", "english", "ru!"):
+                with self.assertRaises(ValueError):
+                    service.TranslationRequest(text="Hello", **{field: value})
+
+    async def test_only_completed_translations_succeed(self):
+        self.model_file.touch()
+        message = {"content": json.dumps({"translation": "OK"})}
+        for choices, status in [
+            ([{"finish_reason": "length", "message": message}], 422),
+            ([{"finish_reason": "other", "message": message}], 502),
+            ([{"message": message}], 502), ([], 502), ([None], 502), (None, 502),
+            ([{"finish_reason": "stop", "message": None}], 502),
+            *[([{"finish_reason": "stop", "message": {"content": value}}], 502)
+              for value in (None, {}, "", "[]", "null", '{"translation":"  "}', '{"translation":42}')],
+        ]:
+            with self.subTest(choices=choices):
+                self.model.create_chat_completion.return_value = {"choices": choices}
+                self.model.close.reset_mock()
+                with self.assertRaises(HTTPException) as error:
+                    await service.translate(service.TranslationRequest(text="Hello"))
+                self.assertEqual(error.exception.status_code, status)
+                self.model.close.assert_called_once_with()
+                self.assertIsNone(service.loaded_model)
+
+    async def test_context_overflow_is_distinct_from_invalid_output(self):
+        self.model_file.touch()
+        self.model.create_chat_completion.side_effect = ValueError("Requested tokens (4100) exceed context window of 4096")
+        with self.assertRaises(HTTPException) as error:
+            await service.translate(service.TranslationRequest(text="Hello"))
+        self.assertEqual(error.exception.status_code, 422)
+        self.model.close.assert_called_once_with()
+
     async def test_translation_releases_model_after_success(self):
         self.model_file.touch()
         content = json.dumps({"translation": " Привет! "})

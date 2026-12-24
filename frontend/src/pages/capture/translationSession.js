@@ -15,7 +15,7 @@ export function cancelSuperseded(key) {
 }
 
 async function translate(key, payload, signal) {
-  const { translation } = await translateText(payload, signal)
+  const translation = (await translateText(payload, signal))?.translation
   if (typeof translation !== 'string' || !translation.trim()) {
     return { key, error: 'translationInvalid' }
   }

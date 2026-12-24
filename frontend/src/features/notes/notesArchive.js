@@ -3,7 +3,7 @@ import { CANVASES_STORAGE_KEY, emptyCanvas, normalizeCanvas, serializeCanvases }
 import { createCanvasDocument, createFolder, EXPLORER_STORAGE_KEY } from './explorerStore.js'
 import { createManualNote, normalizeNote, NOTES_STORAGE_KEY } from './noteStore.js'
 import { getNoteLinkTitle } from './wikiLinks.js'
-import { isLanguageCanvas, isLanguageFolder, languageForFolder, noteLanguages } from './noteLanguages.js'
+import { isLanguageCanvas, isLanguageFolder, languageForFolder, languageForNote, noteLanguages } from './noteLanguages.js'
 
 const format = 'qwq-notes'
 const manifestPath = 'manifest.json'
@@ -278,9 +278,13 @@ export function planNotesImport(input, notes, explorer, canvases, destination = 
     const noteIds = new Map(source.notes.map(note => {
       let folderId = mapFolder(note.folderId)
       let label = folderLabels.get(note.folderId)
-      if (note.sourceLanguage && languageForFolder(folderId, next.explorer.folders) !== note.sourceLanguage) {
-        const language = noteLanguages[note.sourceLanguage]
-        if (next.explorer.folders.some(folder => folder.id === language.phrases)) {
+      const workspace = languageForNote(note)
+      if (note.sourceLanguage && languageForFolder(folderId, next.explorer.folders) !== workspace) {
+        const language = noteLanguages[workspace]
+        if (!language) {
+          folderId = null
+          label = ''
+        } else if (next.explorer.folders.some(folder => folder.id === language.phrases)) {
           folderId = language.phrases
           label = language.name + '/Phrases/'
         }

@@ -1,3 +1,5 @@
+import { languageForNote, noteLanguages } from './noteLanguages.js'
+
 export const NOTES_STORAGE_KEY = 'qwq.notes.v1'
 
 function getNow() {
@@ -30,6 +32,10 @@ function validExplanation(item) {
     && (item.refs === undefined || (Array.isArray(item.refs) && item.refs.every(Number.isSafeInteger)))
 }
 
+function validLanguage(value) {
+  return typeof value === 'string' && value.length <= 35 && /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/i.test(value)
+}
+
 function phraseLanguage(phrase) {
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(phrase)) return 'ja'
   if (/[a-z]/i.test(phrase) && !/\p{L}/u.test(phrase.replace(/\p{ASCII}/gu, ''))) return 'en'
@@ -42,7 +48,8 @@ export function normalizeNote(note) {
     note.source, note.createdAt, note.updatedAt].every(optionalText)) return null
   if (note.sourceId != null && !isId(note.sourceId)) return null
   if (note.folderId != null && typeof note.folderId !== 'string') return null
-  if (note.sourceLanguage != null && !Object.hasOwn(noteLanguages, note.sourceLanguage)) return null
+  if (note.sourceLanguage != null && !validLanguage(note.sourceLanguage)) return null
+  if (note.targetLanguage != null && !validLanguage(note.targetLanguage)) return null
   if (note.parts !== undefined && (!Array.isArray(note.parts)
     || !note.parts.every(part => typeof part?.text === 'string'))) return null
   if (note.explanations !== undefined && (!Array.isArray(note.explanations)
@@ -55,8 +62,9 @@ export function normalizeNote(note) {
     id: String(note.id),
     source: note.source ?? 'manual',
     sourceId: note.sourceId == null ? null : String(note.sourceId),
-    sourceLanguage: Object.hasOwn(noteLanguages, note.sourceLanguage) ? note.sourceLanguage
+    sourceLanguage: note.sourceLanguage ? note.sourceLanguage.toLowerCase()
       : note.sourceLanguage === undefined && ['default', 'llm'].includes(note.source) ? phraseLanguage(note.phrase ?? '') : null,
+    ...(note.targetLanguage && { targetLanguage: note.targetLanguage.toLowerCase() }),
     folderId: note.folderId ?? null,
     title: note.title ?? '',
     phrase: note.phrase ?? '',
@@ -100,15 +108,18 @@ export function createPhraseNote(sentence, folderId = null) {
   const now = getNow()
   const source = ['llm', 'example'].includes(sentence.source) ? sentence.source : 'default'
   const phrase = getSentenceText(sentence)
-  const sourceLanguage = Object.hasOwn(noteLanguages, sentence.sourceLanguage) ? sentence.sourceLanguage
-    : phraseLanguage(phrase)
+  const sourceLanguage = validLanguage(sentence.sourceLanguage) ? sentence.sourceLanguage.toLowerCase() : phraseLanguage(phrase)
+  const targetLanguage = validLanguage(sentence.targetLanguage) ? sentence.targetLanguage.toLowerCase() : undefined
+  const workspace = languageForNote({ sourceLanguage, targetLanguage })
+  const pair = targetLanguage ? `${sourceLanguage ?? 'und'}:${targetLanguage}` : sourceLanguage ?? 'unknown'
 
   return {
-    id: `note-${source}-${sourceLanguage ?? 'unknown'}-${sentence.id}`,
+    id: `note-${source}-${pair}-${sentence.id}`,
     source,
     sourceId: String(sentence.id),
     sourceLanguage,
-    folderId: noteLanguages[sourceLanguage]?.phrases ?? folderId,
+    ...(targetLanguage && { targetLanguage }),
+    folderId: noteLanguages[workspace]?.phrases ?? folderId,
     title: '',
     phrase,
     parts: sentence.parts.map(part => ({ text: part.text })),
@@ -144,4 +155,28 @@ export function createManualNote(text = '', title = '', folderId = null) {
     updatedAt: now
   }
 }
-import { noteLanguages } from './noteLanguages.js'
+
+export function savePhrase(notes, sentence) {
+  const next = createPhraseNote(sentence)
+  const sameSource = note => note.source === next.source && note.sourceLanguage === next.sourceLanguage
+  let existing = notes.find(note => sameSource(note) && note.sourceId === next.sourceId
+    && note.targetLanguage === next.targetLanguage)
+  // Older translations have no target language. Only reuse an exact match.
+  if (!existing && next.targetLanguage && sentence.legacyId) {
+    existing = notes.find(note => sameSource(note) && !note.targetLanguage && note.sourceId === sentence.legacyId
+      && note.phrase === next.phrase && note.translation === next.translation)
+  }
+  if (!existing) return { id: next.id, notes: [next, ...notes] }
+
+  const updated = {
+    ...existing,
+    sourceId: next.sourceId,
+    targetLanguage: next.targetLanguage,
+    phrase: next.phrase,
+    parts: next.parts,
+    translation: next.translation,
+    explanations: next.explanations,
+    updatedAt: next.updatedAt
+  }
+  return { id: existing.id, notes: notes.map(note => note === existing ? updated : note) }
+}

@@ -24,8 +24,10 @@ test('a late response after cancellation cannot populate the cache', async t => 
 test('a failed or empty translation can be retried', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
   assert.equal((await requestTranslation('retry', {})).error, 'localLlmUnavailable')
-  fetch.mock.mockImplementation(async () => Response.json({ translation: ' ' }))
-  assert.equal((await requestTranslation('retry', {})).error, 'translationInvalid')
+  for (const result of [null, [], { translation: ' ' }, { translation: 1 }]) {
+    fetch.mock.mockImplementation(async () => Response.json(result))
+    assert.equal((await requestTranslation('retry', {})).error, 'translationInvalid')
+  }
   assert.equal(cachedTranslation('retry'), undefined)
   fetch.mock.mockImplementation(async () => Response.json({ translation: 'OK' }))
   assert.equal((await requestTranslation('retry', {})).translation, 'OK')

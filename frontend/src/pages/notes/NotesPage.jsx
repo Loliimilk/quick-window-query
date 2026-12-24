@@ -4,7 +4,7 @@ import { useCanvas } from '../../features/notes/useCanvas.js'
 import { emptyCanvas, readCanvases } from '../../features/notes/canvasStore.js'
 import { createCanvasDocument, createFolder, readExplorer } from '../../features/notes/explorerStore.js'
 import { saveNotesSnapshot } from '../../features/notes/notesArchive.js'
-import { isLanguageCanvas, languageForFolder, personalNoteDestination } from '../../features/notes/noteLanguages.js'
+import { isLanguageCanvas, languageForFolder, languageForNote, personalNoteDestination } from '../../features/notes/noteLanguages.js'
 import { useNotesImport } from './hooks/useNotesImport.js'
 import { useNotesDeletion } from './hooks/useNotesDeletion.js'
 import { useWorkspace } from './hooks/useWorkspace.js'
@@ -116,7 +116,7 @@ function Notebook({
 
   function moveNote(id, folderId) {
     const note = notes.find(item => item.id === id)
-    if (!note || (note.sourceLanguage && languageForFolder(folderId, explorer.folders) !== note.sourceLanguage)) return false
+    if (!note || (note.sourceLanguage && languageForFolder(folderId, explorer.folders) !== languageForNote(note))) return false
     onUpdateNote?.(id, { folderId })
     return true
   }

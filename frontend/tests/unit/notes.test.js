@@ -1,16 +1,61 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportNotes, planNotesImport, readNotesDrop } from '../../src/features/notes/notesArchive.js'
-import { createManualNote, normalizeNote } from '../../src/features/notes/noteStore.js'
+import { createManualNote, createPhraseNote, normalizeNote, savePhrase } from '../../src/features/notes/noteStore.js'
 import { mergeNoteEdits } from '../../src/features/notes/noteSync.js'
 
 const read = file => readNotesDrop({ files: [file] })
+
+const sentence = {
+  id: 'one', source: 'llm', sourceLanguage: 'EN', targetLanguage: 'ru',
+  parts: [{ text: 'A cat' }], translation: 'Кот', constructions: []
+}
+
+test('translations with the same source ID stay separate across language pairs and reloads', () => {
+  const first = savePhrase([], sentence)
+  const second = savePhrase(first.notes, { ...sentence, targetLanguage: 'ja', translation: '猫' })
+  const third = savePhrase(second.notes, { ...sentence, sourceLanguage: 'fr' })
+  const restored = JSON.parse(JSON.stringify(third.notes)).map(normalizeNote)
+  const result = savePhrase(restored, { ...sentence, targetLanguage: 'RU', translation: 'Кошка' })
+  assert.equal(result.id, first.id)
+  assert.equal(new Set(result.notes.map(note => note.id)).size, 3)
+  assert.deepEqual(result.notes.map(n => [n.sourceLanguage, n.targetLanguage, n.translation, n.folderId]), [
+    ['fr', 'ru', 'Кот', null], ['en', 'ja', '猫', null], ['en', 'ru', 'Кошка', 'phrases:en']
+  ])
+})
+
+test('legacy phrases keep their links, folder and draft only on an exact match', () => {
+  const old = createPhraseNote({ ...sentence, id: 'old', targetLanguage: undefined })
+  const note = { ...old, text: 'My draft', title: 'Kitten', folderId: 'subfolder' }
+  const incoming = { ...sentence, legacyId: 'old' }
+  const other = savePhrase([note], { ...incoming, targetLanguage: 'ja', translation: '猫' })
+  assert.equal(other.notes.length, 2)
+  assert.deepEqual(other.notes[1], note)
+  const updated = savePhrase(other.notes, incoming)
+  assert.equal(updated.id, note.id)
+  assert.equal(updated.notes.length, 2)
+  assert.deepEqual(updated.notes[1], { ...note, targetLanguage: 'ru', sourceId: 'one', updatedAt: updated.notes[1].updatedAt })
+  assert.equal(savePhrase(updated.notes, incoming).id, note.id)
+})
+
+test('an archive keeps the pair even when the language has no built-in workspace', async () => {
+  const explorer = { folders: [], canvases: [] }
+  const note = createPhraseNote({ ...sentence, sourceLanguage: 'pt-BR', targetLanguage: 'en' })
+  const zip = exportNotes([note], explorer, {})
+  const backup = await read(new File([zip], 'backup.zip'))
+  const { notes } = planNotesImport(backup, [], explorer, {}).next
+  assert.equal(notes[0].sourceLanguage, 'pt-br')
+  assert.equal(notes[0].targetLanguage, 'en')
+  assert.equal(notes[0].folderId, null)
+  assert.equal(planNotesImport(backup, notes, explorer, {}).duplicates.length, 1)
+})
 
 test('missing legacy fields are supported but corrupt fields cannot become empty text', () => {
   assert.equal(normalizeNote({ id: 'legacy' }).text, '')
   for (const fields of [
     { text: null }, { text: { draft: 'Keep' } }, { title: [] }, { parts: [null] },
     { parts: [{ text: 123 }] }, { explanations: [{ refs: 'broken' }] },
+    { sourceLanguage: 'en!' }, { targetLanguage: ['ru'] },
   ]) {
     assert.equal(normalizeNote({ id: 'bad', ...fields }), null)
   }

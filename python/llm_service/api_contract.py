@@ -1,12 +1,18 @@
+from typing import Annotated
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from pydantic import StringConstraints
 
 
 MAX_TEXT_CHARACTERS = 8000
 TRANSLATION_JSON_LIMIT = 128 * 1024
 CONTROL_JSON_LIMIT = 4 * 1024
+LanguageTag = Annotated[str, StringConstraints(
+    pattern=r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$", max_length=35, to_lower=True,
+)]
 
 
 class ModelRoute(APIRoute):

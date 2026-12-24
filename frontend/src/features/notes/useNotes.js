@@ -4,11 +4,12 @@ import {
   createPhraseNote,
   NOTES_STORAGE_KEY,
   readNotes,
+  savePhrase,
   writeNotes
 } from './noteStore.js'
 import { mergeNoteEdits, withNotesLock } from './noteSync.js'
 import { readExplorer } from './explorerStore.js'
-import { languageExamples, languageForFolder, noteLanguages, practiceExamples, updateExampleExplanations } from './noteLanguages.js'
+import { languageExamples, languageForFolder, languageForNote, noteLanguages, practiceExamples, updateExampleExplanations } from './noteLanguages.js'
 
 const createExamples = examples => examples.map(sentence => updateExampleExplanations(createPhraseNote(sentence)))
 
@@ -74,9 +75,11 @@ export function useNotes() {
     }
     return {
       ...result,
-      notes: result.notes.map(note => note.sourceLanguage && languageForFolder(note.folderId, folders) !== note.sourceLanguage
-        ? { ...note, folderId: noteLanguages[note.sourceLanguage].phrases }
-        : note)
+      notes: result.notes.map(note => {
+        const language = languageForNote(note)
+        if (!note.sourceLanguage || languageForFolder(note.folderId, folders) === language) return note
+        return { ...note, folderId: noteLanguages[language]?.phrases ?? null }
+      })
     }
   })
   const [notes, setNotes] = useState(initialRead.notes)
@@ -152,32 +155,10 @@ export function useNotes() {
   }
 
   const handleAddPhraseToNotes = useCallback(sentence => {
-    const phraseNote = createPhraseNote(sentence)
-    const existingNote = notes.find(note =>
-      note.source === phraseNote.source && note.sourceId === phraseNote.sourceId
-      && note.sourceLanguage === phraseNote.sourceLanguage
-    )
-
-    commitNotes(currentNotes => {
-      if (existingNote) {
-        return currentNotes.map(note => note.id === existingNote.id
-          ? {
-            ...note,
-            phrase: phraseNote.phrase,
-            parts: phraseNote.parts,
-            translation: phraseNote.translation,
-            explanations: phraseNote.explanations,
-            updatedAt: phraseNote.updatedAt
-          }
-          : note
-        )
-      }
-
-      return [phraseNote, ...currentNotes]
-    })
-
-    return existingNote?.id ?? phraseNote.id
-  }, [commitNotes, notes])
+    const result = savePhrase(draft.current, sentence)
+    commitNotes(() => result.notes)
+    return result.id
+  }, [commitNotes])
 
   const handleCreateNote = useCallback((text = '', title = '', folderId = null) => {
     const note = createManualNote(text, title, folderId)

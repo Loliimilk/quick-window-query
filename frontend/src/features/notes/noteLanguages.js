@@ -3,6 +3,13 @@ export const noteLanguages = {
   ja: { name: '日本語', targetLanguage: 'ru', root: 'language:ja', phrases: 'phrases:ja', personal: 'personal:ja', canvas: 'canvas:language:ja', graph: 'graph:ja' }
 }
 
+export function languageForNote({ sourceLanguage, targetLanguage }) {
+  const source = sourceLanguage?.split('-')[0]
+  const target = targetLanguage?.split('-')[0]
+  const workspace = noteLanguages[source]
+  return workspace && (!target || target === workspace.targetLanguage) ? source : null
+}
+
 export function languageForFolder(folderId, folders) {
   const visited = new Set()
   while (folderId && !visited.has(folderId)) {

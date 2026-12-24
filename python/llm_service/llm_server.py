@@ -1,6 +1,5 @@
 """Public, local OCR-text translation service."""
 
-import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,15 +11,17 @@ from fastapi import Request as HTTPRequest
 from pydantic import BaseModel, Field, field_validator
 
 if __package__:
-    from .api_contract import MAX_TEXT_CHARACTERS, create_app
+    from .api_contract import MAX_TEXT_CHARACTERS, LanguageTag, create_app
     from .gpu import list_offload_devices
     from .model_downloads import DownloadManager
     from .translation_queue import TranslationQueue
+    from .translation_result import completion_content, parse_translation
 else:
-    from api_contract import MAX_TEXT_CHARACTERS, create_app
+    from api_contract import MAX_TEXT_CHARACTERS, LanguageTag, create_app
     from gpu import list_offload_devices
     from model_downloads import DownloadManager
     from translation_queue import TranslationQueue
+    from translation_result import completion_content, parse_translation
 
 
 logger = logging.getLogger(__name__)
@@ -66,8 +67,8 @@ loaded_model = None
 
 class TranslationRequest(BaseModel, extra="forbid"):
     translation_style: Literal["auto", "academic", "literary", "conversational"] = "auto"
-    target_language: str = Field(default="ru", pattern=r"^[a-z]{2,3}$")
-    source_language: str = Field(default="en", max_length=35)
+    target_language: LanguageTag = "ru"
+    source_language: LanguageTag = "en"
     text: str = Field(max_length=MAX_TEXT_CHARACTERS)
     model: Literal["qwen2.5", "llama3.1", "gemma2"] = "qwen2.5"
 
@@ -167,7 +168,8 @@ def run_local_model(model_name, run, *, context_size=DEFAULT_CONTEXT_SIZE, job=N
 
 def translate_text(text: str, model_name: str, target_language="ru", translation_style="auto", *, job=None):
     def translate_with(model):
-        completion = model.create_chat_completion(
+        content = completion_content(
+            model,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT.format(target_language=target_language) + f" Requested translation style: {translation_style}. Auto preserves the source register."},
                 {"role": "user", "content": text},
@@ -176,11 +178,7 @@ def translate_text(text: str, model_name: str, target_language="ru", translation
             temperature=0.15,
             max_tokens=500,
         )
-        result = json.loads(completion["choices"][0]["message"]["content"])
-        translation = result.get("translation")
-        if not isinstance(translation, str) or not translation.strip():
-            raise ValueError("missing translation")
-        return {"translation": translation.strip()}
+        return {"translation": parse_translation(content)}
 
     return run_local_model(model_name, translate_with, job=job)
 
