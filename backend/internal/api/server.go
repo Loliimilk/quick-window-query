@@ -27,6 +27,7 @@ func serverAddress() string {
 }
 
 type OCRResult struct {
+	Revision  uint64    `json:"revision"`
 	OK        bool      `json:"ok"`
 	Bytes     int       `json:"bytes"`
 	Text      string    `json:"text"`
@@ -34,21 +35,13 @@ type OCRResult struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-type CaptureState struct {
-	Active      bool   `json:"active"`
-	BoundsReady bool   `json:"bounds_ready"`
-	Processing  bool   `json:"processing"`
-	LastError   string `json:"last_error"`
-}
-
 type Server struct {
-	capture    *capture.ScreenCapture
-	mux        *http.ServeMux
-	http       *http.Server
-	resultMu   sync.RWMutex
-	latest     OCRResult
-	hasResult  bool
-	processing bool
+	capture   *capture.ScreenCapture
+	mux       *http.ServeMux
+	http      *http.Server
+	resultMu  sync.RWMutex
+	latest    OCRResult
+	hasResult bool
 }
 
 func NewServer(sc *capture.ScreenCapture) *Server {
@@ -87,7 +80,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateBounds(w http.ResponseWriter, r *http.Request) {
-	if !requireMethod(w, r, http.MethodPost) {
+	if r.Method == http.MethodDelete {
+		s.capture.InvalidateBounds(nil)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost, http.MethodDelete)
 		return
 	}
 	var bounds capture.Bounds
@@ -96,7 +95,7 @@ func (s *Server) handleUpdateBounds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.capture.UpdateBounds(bounds); err != nil {
-		s.capture.SetError(err)
+		s.capture.InvalidateBounds(err)
 		http.Error(w, "invalid bounds: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -108,12 +107,7 @@ func (s *Server) handleUpdateBounds(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, http.StatusOK, CaptureState{
-			Active:      s.capture.IsEnabled(),
-			BoundsReady: s.capture.HasBounds(),
-			Processing:  s.isProcessing() || s.capture.IsFramePending(),
-			LastError:   s.capture.LastError(),
-		})
+		writeJSON(w, http.StatusOK, s.capture.State())
 	case http.MethodPost:
 		var request struct {
 			Active *bool `json:"active"`
@@ -126,20 +120,12 @@ func (s *Server) handleCapture(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "bad capture request: active is required", http.StatusBadRequest)
 			return
 		}
-		if *request.Active && (s.isProcessing() || s.capture.IsFramePending()) {
+		state, ok := s.capture.SetEnabled(*request.Active)
+		if !ok {
 			http.Error(w, "capture cannot restart while the current frame is processing", http.StatusConflict)
 			return
 		}
-		s.capture.SetEnabled(*request.Active)
-		if *request.Active {
-			s.ClearOCRResult()
-		}
-		writeJSON(w, http.StatusOK, CaptureState{
-			Active:      *request.Active,
-			BoundsReady: s.capture.HasBounds(),
-			Processing:  s.isProcessing() || s.capture.IsFramePending(),
-			LastError:   s.capture.LastError(),
-		})
+		writeJSON(w, http.StatusOK, state)
 	default:
 		methodNotAllowed(w, http.MethodGet, http.MethodPost)
 	}
@@ -187,9 +173,7 @@ func (s *Server) handleOCRResult(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	s.resultMu.RLock()
-	result, available := s.latest, s.hasResult
-	s.resultMu.RUnlock()
+	result, available := s.currentResult()
 	if !available {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -197,44 +181,44 @@ func (s *Server) handleOCRResult(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (s *Server) PublishOCRResult(body []byte) error {
+func (s *Server) currentResult() (OCRResult, bool) {
+	s.resultMu.RLock()
+	defer s.resultMu.RUnlock()
+	return s.latest, s.hasResult && s.latest.Revision == s.capture.State().Revision
+}
+
+func decodeOCRResult(body []byte) (OCRResult, error) {
 	var result OCRResult
 	if err := json.Unmarshal(body, &result); err != nil {
-		return fmt.Errorf("decode OCR response: %w", err)
+		return OCRResult{}, fmt.Errorf("decode OCR response: %w", err)
 	}
 	if !result.OK {
-		return errors.New("OCR service returned ok=false")
+		return OCRResult{}, errors.New("OCR service returned ok=false")
 	}
 	if result.Lines == nil {
 		result.Lines = []string{}
 	}
 	result.UpdatedAt = time.Now().UTC()
+	return result, nil
+}
 
+func (s *Server) FinishFrame(revision uint64, body []byte, err error) (bool, error) {
+	var result OCRResult
+	if err == nil {
+		result, err = decodeOCRResult(body)
+	}
 	s.resultMu.Lock()
+	defer s.resultMu.Unlock()
+	if !s.capture.FinishFrame(revision, err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	result.Revision = revision
 	s.latest = result
 	s.hasResult = true
-	s.resultMu.Unlock()
-	s.capture.SetError(nil)
-	return nil
-}
-
-func (s *Server) ClearOCRResult() {
-	s.resultMu.Lock()
-	s.latest = OCRResult{}
-	s.hasResult = false
-	s.resultMu.Unlock()
-}
-
-func (s *Server) SetProcessing(processing bool) {
-	s.resultMu.Lock()
-	s.processing = processing
-	s.resultMu.Unlock()
-}
-
-func (s *Server) isProcessing() bool {
-	s.resultMu.RLock()
-	defer s.resultMu.RUnlock()
-	return s.processing
+	return true, nil
 }
 
 func (s *Server) Start() error {

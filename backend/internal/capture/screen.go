@@ -21,12 +21,26 @@ type Bounds struct {
 	Height int `json:"height"`
 }
 
+type Frame struct {
+	PNG      []byte
+	Revision uint64
+}
+
+type State struct {
+	Active      bool   `json:"active"`
+	BoundsReady bool   `json:"bounds_ready"`
+	Processing  bool   `json:"processing"`
+	LastError   string `json:"last_error"`
+	Revision    uint64 `json:"revision"`
+}
+
 type ScreenCapture struct {
 	mu              sync.Mutex
 	customBounds    image.Rectangle
 	hasCustomRect   bool
 	enabled         bool
-	framePending    bool
+	pendingRevision uint64
+	revision        uint64
 	changed         chan struct{}
 	intervalChanged chan struct{}
 	interval        time.Duration
@@ -97,79 +111,107 @@ func (s *ScreenCapture) UpdateBounds(b Bounds) error {
 		return errors.New("bounds must fit within the virtual desktop")
 	}
 
-	s.mu.Lock()
-	s.customBounds = rect
-	s.hasCustomRect = true
-	s.lastError = ""
-	s.mu.Unlock()
-	s.notifyChanged()
+	s.setBounds(rect, nil)
 	return nil
 }
 
-func (s *ScreenCapture) SetEnabled(enabled bool) {
+func (s *ScreenCapture) InvalidateBounds(err error) {
+	s.setBounds(image.Rectangle{}, err)
+}
+
+func (s *ScreenCapture) setBounds(rect image.Rectangle, err error) {
 	s.mu.Lock()
-	s.enabled = enabled
-	if enabled {
+	defer s.mu.Unlock()
+	if err != nil {
+		s.lastError = err.Error()
+	}
+	if s.customBounds == rect {
+		return
+	}
+	s.customBounds = rect
+	s.hasCustomRect = !rect.Empty()
+	if err == nil {
 		s.lastError = ""
 	}
-	s.mu.Unlock()
+	if s.enabled {
+		s.revision++
+	}
 	s.notifyChanged()
 }
 
-func (s *ScreenCapture) HasBounds() bool {
+func (s *ScreenCapture) SetEnabled(enabled bool) (State, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hasCustomRect
+	if enabled && s.pendingRevision != 0 {
+		return s.stateLocked(), false
+	}
+	if s.enabled == enabled {
+		return s.stateLocked(), true
+	}
+	s.enabled = enabled
+	if enabled {
+		s.revision++
+		s.lastError = ""
+	}
+	s.notifyChanged()
+	return s.stateLocked(), true
 }
 
-func (s *ScreenCapture) BeginFrame(rect image.Rectangle) bool {
+func (s *ScreenCapture) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.enabled || !s.hasCustomRect || s.customBounds != rect {
+	return s.stateLocked()
+}
+
+func (s *ScreenCapture) stateLocked() State {
+	return State{
+		Active: s.enabled, BoundsReady: s.hasCustomRect, Processing: s.pendingRevision != 0,
+		LastError: s.lastError, Revision: s.revision,
+	}
+}
+
+func (s *ScreenCapture) BeginFrame(revision uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.enabled || !s.hasCustomRect || s.pendingRevision != 0 || s.revision != revision {
 		return false
 	}
-	s.framePending = true
+	s.pendingRevision = revision
 	return true
 }
 
-func (s *ScreenCapture) ClearFramePending() {
-	s.mu.Lock()
-	s.framePending = false
-	s.mu.Unlock()
-}
-
-func (s *ScreenCapture) IsFramePending() bool {
+func (s *ScreenCapture) FinishFrame(revision uint64, err error) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.framePending
+	if revision == 0 || s.pendingRevision != revision {
+		return false
+	}
+	s.pendingRevision = 0
+	return s.setErrorLocked(revision, err)
 }
 
-func (s *ScreenCapture) SetError(err error) {
+func (s *ScreenCapture) setError(revision uint64, err error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.setErrorLocked(revision, err)
+}
+
+func (s *ScreenCapture) setErrorLocked(revision uint64, err error) bool {
+	if !s.enabled || !s.hasCustomRect || s.revision != revision {
+		return false
+	}
 	if err == nil {
 		s.lastError = ""
 	} else {
 		s.lastError = err.Error()
 	}
-	s.mu.Unlock()
+	return true
 }
 
-func (s *ScreenCapture) LastError() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.lastError
-}
-
-func (s *ScreenCapture) IsEnabled() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.enabled
-}
-
-func (s *ScreenCapture) StartCapture(ctx context.Context, frames chan<- []byte, acknowledgements <-chan bool) {
+func (s *ScreenCapture) StartCapture(ctx context.Context, frames chan<- Frame, acknowledgements <-chan bool) {
 	enc := png.Encoder{CompressionLevel: png.BestSpeed}
 	var lastHash [sha256.Size]byte
-	var lastRect image.Rectangle
+	var lastRevision uint64
 	hasLastHash := false
 	loggedCaptureError := false
 	retryDelay := time.Duration(0)
@@ -185,11 +227,11 @@ func (s *ScreenCapture) StartCapture(ctx context.Context, frames chan<- []byte, 
 		s.mu.Lock()
 		active := s.enabled && s.hasCustomRect
 		rect := s.customBounds
+		revision := s.revision
 		s.mu.Unlock()
 
 		if !active {
 			hasLastHash = false
-			lastRect = image.Rectangle{}
 			retryDelay = 0
 			if !s.waitFor(ctx, 100*time.Millisecond) {
 				return
@@ -197,15 +239,15 @@ func (s *ScreenCapture) StartCapture(ctx context.Context, frames chan<- []byte, 
 			continue
 		}
 		frameCheckStarted := time.Now()
-		if rect != lastRect {
+		if revision != lastRevision {
 			hasLastHash = false
-			lastRect = rect
+			lastRevision = revision
 			retryDelay = 0
 		}
 
 		img, err := screenshot.CaptureRect(rect)
 		if err != nil {
-			s.SetError(err)
+			s.setError(revision, err)
 			if !loggedCaptureError {
 				fmt.Printf("[Screen] capture failed for %v: %v\n", rect, err)
 				loggedCaptureError = true
@@ -218,7 +260,7 @@ func (s *ScreenCapture) StartCapture(ctx context.Context, frames chan<- []byte, 
 		if loggedCaptureError {
 			fmt.Println("[Screen] capture recovered.")
 			loggedCaptureError = false
-			s.SetError(nil)
+			s.setError(revision, nil)
 		}
 
 		currentHash := sha256.Sum256(img.Pix)
@@ -238,21 +280,24 @@ func (s *ScreenCapture) StartCapture(ctx context.Context, frames chan<- []byte, 
 			continue
 		}
 
-		if !s.BeginFrame(rect) {
+		if !s.BeginFrame(revision) {
 			if !s.waitFor(ctx, 50*time.Millisecond) {
 				return
 			}
 			continue
 		}
 		select {
-		case frames <- buf.Bytes():
+		case frames <- Frame{PNG: buf.Bytes(), Revision: revision}:
 		case <-ctx.Done():
-			s.ClearFramePending()
+			s.FinishFrame(revision, ctx.Err())
 			return
 		}
 
 		select {
 		case succeeded := <-acknowledgements:
+			if state := s.State(); !state.Active || state.Revision != revision {
+				continue
+			}
 			if succeeded {
 				lastHash = currentHash
 				hasLastHash = true

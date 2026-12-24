@@ -7,7 +7,7 @@ const POLL_MS = 750
 export default function useScreenCapture() {
   const { t } = useTranslation()
   const [state, setState] = useState(null)
-  const [result, setResult] = useState(null)
+  const [frame, setFrame] = useState(null)
   const [isBusy, setIsBusy] = useState(false)
   const [error, setError] = useState('')
   const startedHere = useRef(false)
@@ -15,18 +15,23 @@ export default function useScreenCapture() {
   const mounted = useRef(false)
   const isCapturing = Boolean(state?.active)
   const isProcessing = Boolean(state?.processing)
+  // The two HTTP responses can straddle a move or a capture restart.
+  const result = state && frame?.revision === state.revision ? frame : null
 
   useEffect(() => {
     mounted.current = true
     const controller = new AbortController()
-    readCaptureState(controller.signal).then(initial => {
-      if (!controller.signal.aborted && !touched.current) setState(initial)
-    }).catch(() => {})
-    readOcrResult(controller.signal).then(initial => {
-      if (!controller.signal.aborted && !touched.current && initial) {
-        setResult(current => current ?? initial)
-      }
-    }).catch(() => {})
+    const { signal } = controller
+    readCaptureState(signal).then(async initial => {
+      if (signal.aborted || touched.current) return
+      setState(initial)
+      // Active sessions load their first frame through the polling loop.
+      if (initial.active || initial.processing) return
+      const saved = await readOcrResult(signal)
+      if (!signal.aborted && !touched.current) setFrame(saved)
+    }).catch(() => {
+      if (!signal.aborted && !touched.current) setError('backendError')
+    })
 
     return () => {
       mounted.current = false
@@ -43,12 +48,12 @@ export default function useScreenCapture() {
     let timer
     async function poll() {
       try {
-        const [next, frame] = await Promise.all([readCaptureState(signal), readOcrResult(signal)])
+        const [next, latest] = await Promise.all([readCaptureState(signal), readOcrResult(signal)])
         // The last frame can arrive between the two responses.
-        const finalFrame = !next.active && !next.processing && !frame
-          ? await readOcrResult(signal) : frame
+        const finalFrame = !next.active && !next.processing && (!latest || latest.revision !== next.revision)
+          ? await readOcrResult(signal) : latest
         if (signal.aborted) return
-        if (finalFrame) setResult(finalFrame)
+        setFrame(finalFrame)
         setState(next)
         setError('')
         if (!next.active) startedHere.current = false
@@ -79,11 +84,8 @@ export default function useScreenCapture() {
       }
       startedHere.current = started
       setState(next)
-      if (started) setResult(null)
-      if (isCapturing) {
-        const frame = await readOcrResult()
-        if (frame) setResult(frame)
-      }
+      if (started) setFrame(null)
+      if (isCapturing) setFrame(await readOcrResult())
       return started
     } catch (error) {
       setError(error.method === 'POST' && error.status === 409 ? 'captureBusy' : 'backendError')

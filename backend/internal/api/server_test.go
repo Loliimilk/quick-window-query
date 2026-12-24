@@ -25,31 +25,54 @@ func request(t *testing.T, s *Server, method, path, body string, status int) str
 func TestCaptureSession(t *testing.T) {
 	s := NewServer(capture.NewScreenCapture())
 	request(t, s, "GET", "/ocr-result", "", http.StatusNoContent)
-	if err := s.PublishOCRResult([]byte(`{"ok":true,"text":"First"}`)); err != nil {
+	if err := s.capture.UpdateBounds(capture.Bounds{Width: 1, Height: 1}); err != nil {
+		if err.Error() == "no active displays" {
+			t.Skip(err)
+		}
 		t.Fatal(err)
 	}
+	request(t, s, "POST", "/capture", `{"active":true}`, http.StatusOK)
+	rev := s.capture.State().Revision
+	if !s.capture.BeginFrame(rev) {
+		t.Fatal("could not begin first frame")
+	}
+	request(t, s, "POST", "/capture", `{"active":true}`, http.StatusConflict)
+	if ok, err := s.FinishFrame(rev, []byte(`{"ok":true,"text":"First"}`), nil); !ok || err != nil {
+		t.Fatal("first frame not accepted", err)
+	}
 	for _, bad := range []string{`{"ok":false}`, `{`} {
-		if s.PublishOCRResult([]byte(bad)) == nil {
+		if !s.capture.BeginFrame(rev) {
+			t.Fatal("processing was not cleared")
+		}
+		if _, err := s.FinishFrame(rev, []byte(bad), nil); err == nil {
 			t.Errorf("accepted invalid OCR response: %q", bad)
 		}
 	}
-	s.SetProcessing(true)
-	request(t, s, "POST", "/capture", `{"active":true}`, http.StatusConflict)
+	if !s.capture.BeginFrame(rev) {
+		t.Fatal("could not begin last frame")
+	}
+	request(t, s, "POST", "/capture", `{"active":false}`, http.StatusOK)
+	if ok, err := s.FinishFrame(rev, []byte(`{"ok":true,"text":"Late"}`), nil); ok || err != nil {
+		t.Fatal("late frame not discarded")
+	}
 	var latest OCRResult
 	body := request(t, s, "GET", "/ocr-result", "", http.StatusOK)
 	if err := json.Unmarshal([]byte(body), &latest); err != nil || latest.Text != "First" || latest.UpdatedAt.IsZero() {
 		t.Fatalf("last successful result was lost: %s", body)
 	}
-	s.SetProcessing(false)
 	request(t, s, "POST", "/capture", `{"active":true}`, http.StatusOK)
 	request(t, s, "GET", "/ocr-result", "", http.StatusNoContent)
-	if !s.capture.IsEnabled() {
+	if !s.capture.State().Active {
 		t.Fatal("capture did not start")
 	}
-	request(t, s, "POST", "/capture", `{"active":false}`, http.StatusOK)
-	if s.capture.IsEnabled() {
-		t.Fatal("capture did not stop")
+	rev = s.capture.State().Revision
+	s.capture.BeginFrame(rev)
+	request(t, s, "DELETE", "/update-bounds", "", http.StatusNoContent)
+	if ok, err := s.FinishFrame(rev, []byte(`{"ok":true,"text":"Moved"}`), nil); ok || err != nil {
+		t.Fatal("published OCR after the drag started")
 	}
+	request(t, s, "GET", "/ocr-result", "", http.StatusNoContent)
+	request(t, s, "POST", "/translate", `{"model":"qwen2.5"}`, http.StatusConflict)
 }
 
 func TestInvalidSettingsLeaveIntervalUnchanged(t *testing.T) {

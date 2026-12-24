@@ -93,9 +93,7 @@ func (s *Server) handleTranslate(w http.ResponseWriter, r *http.Request) {
 	}
 	text := input.Text
 	if text == "" {
-		s.resultMu.RLock()
-		ocrResult, available := s.latest, s.hasResult
-		s.resultMu.RUnlock()
+		ocrResult, available := s.currentResult()
 		if !available {
 			http.Error(w, "no OCR result is available", http.StatusConflict)
 			return

@@ -8,7 +8,7 @@ from PyQt5.QtGui import QRegion, QPainter, QPen
 
 class SmoothOverlay(QWidget):
     bounds_request_finished = pyqtSignal(object)
-    capture_state_received = pyqtSignal(bool)
+    capture_state_received = pyqtSignal(bool, bool)
 
     def __init__(self):
         super().__init__()
@@ -25,6 +25,8 @@ class SmoothOverlay(QWidget):
         self.start_pos = None
         self.start_geometry = None
         self.last_sent_data = None
+        self.rejected_bounds = None
+        self.dragging = False
         self.request_in_flight = False
         api_address = os.environ.get("QWQ_API_ADDR", "127.0.0.1:18743")
         self.bounds_url = f"http://{api_address}/update-bounds"
@@ -44,10 +46,6 @@ class SmoothOverlay(QWidget):
         self.retry_timer.setInterval(1000)
         self.retry_timer.timeout.connect(self.send_bounds_to_go)
 
-        self.static_timer = QTimer(self)
-        self.static_timer.setSingleShot(True)
-        self.static_timer.setInterval(300) 
-        self.static_timer.timeout.connect(self.send_bounds_to_go)
         QTimer.singleShot(100, self.send_bounds_to_go)
 
     def poll_capture_state(self):
@@ -57,25 +55,33 @@ class SmoothOverlay(QWidget):
 
         def request_state():
             active = False
+            bounds_ready = True
             try:
                 response = requests.get(self.capture_url, timeout=(1.0, 2.0))
                 response.raise_for_status()
-                active = response.json().get("active") is True
+                state = response.json()
+                active = state.get("active") is True
+                bounds_ready = state.get("bounds_ready") is not False
             except (requests.exceptions.RequestException, ValueError):
                 pass
-            self.capture_state_received.emit(active)
+            self.capture_state_received.emit(active, bounds_ready)
 
         threading.Thread(target=request_state, daemon=True).start()
 
-    @pyqtSlot(bool)
-    def apply_capture_visibility(self, active):
+    @pyqtSlot(bool, bool)
+    def apply_capture_visibility(self, active, bounds_ready):
         self.capture_poll_in_flight = False
+        if not bounds_ready:
+            self.last_sent_data = None
         if active and not self.isVisible():
             self.show()
             self.send_bounds_to_go()
         elif not active and self.isVisible():
             self.current_action = None
+            self.dragging = False
             self.hide()
+        if not bounds_ready and not self.dragging and not self.retry_timer.isActive():
+            self.send_bounds_to_go()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -96,31 +102,35 @@ class SmoothOverlay(QWidget):
         )
         self.setMask(outer.subtracted(QRegion(inner_rect)))
 
-    def send_bounds_to_go(self):
-        current_data = {
+    def current_bounds(self):
+        return {
             "x": self.x(),
             "y": self.y(),
             "width": self.width(),
             "height": self.height()
         }
 
-        if current_data != self.last_sent_data and not self.request_in_flight:
-            self.request_in_flight = True
+    def send_bounds_to_go(self):
+        if self.request_in_flight:
+            return
+        current_data = None if self.dragging else self.current_bounds()
+        if current_data == self.last_sent_data or (current_data is not None and current_data == self.rejected_bounds):
+            return
+        self.request_in_flight = True
 
-            def background_request():
-                try:
-                    response = requests.post(
-                        self.bounds_url,
-                        json=current_data,
-                        timeout=(1.0, 2.0),
-                    )
-                    self.bounds_request_finished.emit(
-                        (current_data, response.status_code, response.text, None)
-                    )
-                except requests.exceptions.RequestException as e:
-                    self.bounds_request_finished.emit((current_data, None, "", str(e)))
+        def background_request():
+            try:
+                if current_data is None:
+                    response = requests.delete(self.bounds_url, timeout=(1.0, 2.0))
+                else:
+                    response = requests.post(self.bounds_url, json=current_data, timeout=(1.0, 2.0))
+                self.bounds_request_finished.emit(
+                    (current_data, response.status_code, response.text, None)
+                )
+            except requests.exceptions.RequestException as e:
+                self.bounds_request_finished.emit((current_data, None, "", str(e)))
 
-            threading.Thread(target=background_request, daemon=True).start()
+        threading.Thread(target=background_request, daemon=True).start()
 
     @pyqtSlot(object)
     def handle_bounds_request_finished(self, result):
@@ -129,39 +139,20 @@ class SmoothOverlay(QWidget):
 
         if status_code is not None and 200 <= status_code < 300:
             self.last_sent_data = current_data
-            print(
-                f"DEBUG: x={current_data['x']}, y={current_data['y']} | "
-                f"w={current_data['width']}, h={current_data['height']} -> [SUCCESS: {status_code}]"
-            )
-            latest_data = {
-                "x": self.x(),
-                "y": self.y(),
-                "width": self.width(),
-                "height": self.height(),
-            }
-            if latest_data != self.last_sent_data:
-                QTimer.singleShot(0, self.send_bounds_to_go)
+            self.rejected_bounds = None
+        elif status_code is not None and status_code < 500:
+            self.last_sent_data = None
+            self.rejected_bounds = current_data
+            print(f"ERROR: backend rejected bounds ({status_code}): {response_text.strip()}")
+        else:
+            message = error or f"backend returned HTTP {status_code}"
+            print(f"ERROR: could not send capture bounds: {message}")
+            if not self.dragging:
+                self.last_sent_data = None
+            self.retry_timer.start()
             return
-
-        if status_code is not None and status_code < 500:
-            self.last_sent_data = current_data
-            print(
-                f"ERROR: backend rejected bounds ({status_code}): "
-                f"{response_text.strip()}"
-            )
-            latest_data = {
-                "x": self.x(),
-                "y": self.y(),
-                "width": self.width(),
-                "height": self.height(),
-            }
-            if latest_data != self.last_sent_data:
-                QTimer.singleShot(0, self.send_bounds_to_go)
-            return
-
-        message = error or f"backend returned HTTP {status_code}"
-        print(f"ERROR: could not send capture bounds: {message}")
-        self.retry_timer.start()
+        # A drag may have started or ended while this request was in flight.
+        self.send_bounds_to_go()
 
     def get_action_region(self, pos):
         x, y = pos.x(), pos.y()
@@ -187,7 +178,6 @@ class SmoothOverlay(QWidget):
             self.current_action = self.get_action_region(event.pos())
             self.start_pos = event.globalPos()
             self.start_geometry = self.geometry()
-            self.static_timer.stop()
 
     def mouseMoveEvent(self, event):
         if event.buttons() == Qt.NoButton:
@@ -209,13 +199,15 @@ class SmoothOverlay(QWidget):
                 if rect.width() >= self.minimumWidth() and rect.height() >= self.minimumHeight():
                     self.setGeometry(rect)
 
-            self.static_timer.start()
+            if not self.dragging:
+                self.dragging = True
+                self.send_bounds_to_go()
 
     def mouseReleaseEvent(self, event):
         self.current_action = None
         self.update_cursor(self.get_action_region(event.pos()))
         
-        self.static_timer.stop()
+        self.dragging = False
         self.send_bounds_to_go()
 
 if __name__ == '__main__':

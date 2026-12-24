@@ -42,9 +42,8 @@ func TestTranslatePreservesOCRLinesAndOptions(t *testing.T) {
 		io.WriteString(w, reply)
 	})
 	s := NewServer(capture.NewScreenCapture())
-	if err := s.PublishOCRResult([]byte(`{"ok":true,"text":"First Second","lines":["First","Second"]}`)); err != nil {
-		t.Fatal(err)
-	}
+	s.latest = OCRResult{OK: true, Text: "First Second", Lines: []string{"First", "Second"}}
+	s.hasResult = true
 	body := request(t, s, "POST", "/translate", `{"model":"qwen2.5","translation_style":"literary","target_language":"ru"}`, http.StatusOK)
 	if body != reply {
 		t.Fatalf("unexpected translation: %s", body)

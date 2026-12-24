@@ -34,7 +34,7 @@ func main() {
 	ocrClient := ocr.NewOCRClient(ocrServerURL())
 	server := api.NewServer(screenCap)
 
-	frames := make(chan []byte)
+	frames := make(chan capture.Frame)
 	acknowledgements := make(chan bool)
 	go screenCap.StartCapture(ctx, frames, acknowledgements)
 
@@ -60,17 +60,8 @@ func main() {
 			stop()
 		case frame := <-frames:
 			t0 := time.Now()
-			server.SetProcessing(true)
-			screenCap.ClearFramePending()
-			response, err := ocrClient.SendFrame(ctx, frame)
-			if err == nil {
-				err = server.PublishOCRResult(response)
-			}
-			succeeded := err == nil
-			if err != nil {
-				screenCap.SetError(err)
-			}
-			server.SetProcessing(false)
+			response, err := ocrClient.SendFrame(ctx, frame.PNG)
+			succeeded, err := server.FinishFrame(frame.Revision, response, err)
 			select {
 			case acknowledgements <- succeeded:
 			case <-ctx.Done():
@@ -81,7 +72,9 @@ func main() {
 				fmt.Printf("OCR request failed after %v: %v\n", time.Since(t0), err)
 				continue
 			}
-			fmt.Printf("OCR completed in %v: %s\n", time.Since(t0), response)
+			if succeeded {
+				fmt.Printf("OCR completed in %v: %s\n", time.Since(t0), response)
+			}
 		}
 	}
 }

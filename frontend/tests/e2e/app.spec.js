@@ -43,6 +43,34 @@ test('capture assets survive reload and all sections open', async ({ page }) => 
   await expect(page.locator('.capture-button')).toBeVisible()
 })
 
+test('moving the capture area clears the old frame and ignores late OCR', async ({ page }) => {
+  let revision = 1
+  let frame = { revision, text: 'Previous area' }
+  const requests = []
+  await page.route('**/api/capture', route => route.fulfill({
+    json: { active: true, bounds_ready: true, processing: false, revision },
+  }))
+  await page.route('**/api/ocr-result', route => route.fulfill(frame ? { json: frame } : { status: 204 }))
+  await page.route('**/api/translate', route => {
+    requests.push(route.request().postDataJSON().text)
+    return route.fulfill({ json: { translation: 'OK' } })
+  })
+  await page.goto('/')
+  const text = page.locator('.default-text')
+  await expect(text).toContainText('Previous area')
+  revision++
+  frame = null
+  await expect(text).not.toContainText('Previous area')
+  frame = { revision: 1, text: 'Late reply' }
+  await page.waitForResponse(response => response.url().endsWith('/api/ocr-result'))
+  await page.waitForTimeout(1400)
+  await expect(text).not.toContainText('Late reply')
+  expect(requests).not.toContain('Late reply')
+  frame = { revision, text: 'Current area' }
+  await expect(text).toContainText('Current area')
+  await expect.poll(() => requests).toContain('Current area')
+})
+
 test('changing style translates once and returning from settings keeps the style', async ({ page }) => {
   const text = 'Hello again'
   const requests = []
