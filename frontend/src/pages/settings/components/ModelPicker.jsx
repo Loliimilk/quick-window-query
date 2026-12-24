@@ -10,9 +10,8 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
       ? { model: modelDisplayName(scanResult.model, t) } : {})
     : ''
   const modelButtonRefs = useRef({})
-  const models = localLlmModels
   const isAvailable = model => installedModels?.includes(model.value) ?? false
-  const selectableModels = models.filter(isAvailable)
+  const selectableModels = localLlmModels.filter(isAvailable)
   const tabStopModel = selectableModels.find(model => model.value === value) ?? selectableModels[0]
 
   const handleModelKeyDown = event => {
@@ -50,28 +49,26 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
           <p className="settings-model-placeholder" role="status">{t(`pages.settings.hardware.${inventoryError ? 'inventoryUnavailable' : 'scanning'}`)}</p>
         ) : <>
         {inventoryError && <p className="settings-model-placeholder is-stale" role="status">{t('pages.settings.hardware.inventoryStale')}</p>}
-        {models.map(model => {
+        {localLlmModels.map(model => {
           const modelFit = fits.find(item => item.value === model.value)
           const status = modelFit?.fit ?? 'unchecked'
-          const available = isAvailable(model)
-          const installed = available
-          const missing = !available
+          const installed = isAvailable(model)
           const progress = modelProgress[model.value]
           const availability = modelJobs[model.value] === 'checking' ? t('pages.settings.modelFiles.checking')
             : inventoryError && modelJobs[model.value] === 'downloading' ? t('pages.settings.modelFiles.unavailable')
             : modelJobs[model.value] === 'downloading' ? t('pages.settings.modelFiles.downloading')
             : modelJobs[model.value] === 'cancelling' ? t('pages.settings.modelFiles.cancelling')
             : installed && modelFit ? t(`pages.settings.hardware.fit.${modelFit.fit}`)
-            : missing ? t('pages.settings.hardware.notInstalled')
+            : !installed ? t('pages.settings.hardware.notInstalled')
             : t('pages.settings.hardware.fit.unchecked')
           return (
             <div className="settings-model-row" key={model.value}>
               <button
                 type="button"
-                className={`settings-model-card ${available && value === model.value ? 'is-selected' : ''} ${installed ? 'is-installed' : ''} ${missing ? 'is-missing' : ''}`}
+                className={`settings-model-card ${installed && value === model.value ? 'is-selected' : ''} ${installed ? 'is-installed' : 'is-missing'}`}
                 role="radio"
-                aria-checked={available && value === model.value}
-                disabled={!available}
+                aria-checked={installed && value === model.value}
+                disabled={!installed}
                 tabIndex={tabStopModel?.value === model.value ? 0 : -1}
                 ref={node => { modelButtonRefs.current[model.value] = node }}
                 onClick={() => onChange(model.value)}
@@ -98,7 +95,7 @@ export default function ModelPicker({ value, inventory, scan, onChange, onModelA
                 </button>
               ) : modelJobs[model.value] === 'cancelling' ? (
                 <button type="button" className="settings-model-action is-delete" disabled>{t('pages.settings.modelFiles.cancelling')}</button>
-              ) : (installed || missing) && (
+              ) : (
                 <button type="button" className={installed ? 'settings-model-action is-delete' : 'settings-model-action is-download'}
                   disabled={inventoryError || pendingModel !== null}
                   onClick={() => onModelAction(model, installed ? 'delete' : 'download')}

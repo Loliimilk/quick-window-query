@@ -206,7 +206,6 @@
       "russian": "Русский",
       "english": "English",
       "translationMode": "Способ перевода",
-      "translatorEngine": "Переводчик",
       "localEndpoint": "Локальный endpoint",
       "modelFiles": {"alreadyRunning":"Эта модель уже скачивается.","deleteFailed":"Не удалось удалить файл модели. Закройте программы, которые его используют, и попробуйте снова.","installDrive":"Модель сохранится на диске {{drive}}. Свободно {{amount}} ГБ.","freeSpace":"Модель нельзя скачать: на диске не хватает места. Освободите ещё {{amount}} ГБ.","spaceUnknown":"Не удалось проверить свободное место на диске.","unavailable":"Недоступно","download":"Скачать","delete":"Удалить","checking":"Проверка…","downloading":"Скачивается…","cancelDownload":"Отменить загрузку","cancelProgress":"Отменить{{progress}}","cancelling":"Отмена…","installTitle":"Установить {{model}} модель?","installDescription":"{{technicalName}} будет загружена на компьютер.","deleteTitle":"Удалить {{model}} модель?","deleteDescription":"Файл {{technicalName}} будет удалён с диска. Его можно скачать снова.","keep":"Отмена","noSpace":"Недостаточно места на диске для модели. Освободите место и попробуйте снова.","connection":"Не удалось подключиться к источнику модели. Загрузка не началась. Проверьте интернет и попробуйте снова.","sourceInvalid":"Источник модели вернул файл неожиданного размера. Загрузка не началась. Попробуйте позже.","downloadFailed":"Загрузка прервалась. Проверьте подключение и свободное место, затем попробуйте снова.","error":"Не удалось изменить файлы модели."},
       "localModel": "Модель перевода",
@@ -313,12 +312,6 @@
       "translationModes": {
         "translator": "Переводчик",
         "llm": "LLM"
-      },
-      "translatorEngines": {
-        "system": "Системный",
-        "google": "Google",
-        "deepl": "DeepL",
-        "yandex": "Yandex"
       }
     },
     "home": {

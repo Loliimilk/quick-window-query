@@ -206,7 +206,6 @@
       "russian": "Русский",
       "english": "English",
       "translationMode": "Translation method",
-      "translatorEngine": "Translator",
       "localEndpoint": "Local endpoint",
       "modelFiles": {"alreadyRunning":"This model is already downloading.","deleteFailed":"Could not delete the model file. Close any apps using it and try again.","installDrive":"The model will be stored on drive {{drive}}. {{amount}} GB free.","freeSpace":"The model cannot be downloaded because the disk is full. Free another {{amount}} GB.","spaceUnknown":"Could not check free disk space.","unavailable":"Unavailable","download":"Download","delete":"Delete","checking":"Checking…","downloading":"Downloading…","cancelDownload":"Cancel download","cancelProgress":"Cancel{{progress}}","cancelling":"Cancelling…","installTitle":"Install the {{model}} model?","installDescription":"{{technicalName}} will be downloaded to this computer.","deleteTitle":"Delete {{model}} model?","deleteDescription":"The {{technicalName}} file will be removed from disk. You can download it again.","keep":"Cancel","noSpace":"There is not enough free disk space for this model. Free up space and try again.","connection":"Could not reach the model source. The download has not started. Check your internet connection and try again.","sourceInvalid":"The model source returned an unexpected file. The download has not started. Try again later.","downloadFailed":"The download stopped. Check your connection and free disk space, then try again.","error":"Could not update model files."},
       "localModel": "Translation model",
@@ -309,12 +308,6 @@
       "translationModes": {
         "translator": "Translator",
         "llm": "LLM"
-      },
-      "translatorEngines": {
-        "system": "System",
-        "google": "Google",
-        "deepl": "DeepL",
-        "yandex": "Yandex"
       }
     },
     "home": {
