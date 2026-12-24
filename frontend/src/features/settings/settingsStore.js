@@ -1,3 +1,4 @@
+import { updateCaptureInterval } from '../../api/capture.js'
 import { localLlmModels } from './modelCatalog.js'
 
 const STORAGE_KEY = 'qwq.settings.v1'
@@ -153,21 +154,10 @@ export function resetSettings() {
 
 export async function syncCaptureInterval(intervalSeconds) {
   const revision = ++captureSettingsRevision
-  const request = captureSettingsSyncQueue.catch(() => {}).then(async () => {
+  const request = captureSettingsSyncQueue.then(() => {
     if (revision !== captureSettingsRevision) return null
 
-    const response = await fetch('/api/capture/settings', {
-      method: 'POST',
-      signal: AbortSignal.timeout(6000),
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ interval_seconds: intervalSeconds })
-    })
-
-    if (!response.ok) {
-      throw new Error(`Capture settings could not be applied (${response.status})`)
-    }
-
-    return response.json()
+    return updateCaptureInterval(intervalSeconds)
   })
 
   captureSettingsSyncQueue = request.catch(() => {})

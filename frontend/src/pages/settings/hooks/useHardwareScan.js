@@ -1,18 +1,17 @@
+import { readSystemInfo } from '../../../api/hardware.js'
 import { useEffect, useMemo, useState } from 'react'
 import { isHardwareSnapshot, readHardwareCache, writeHardwareCache } from '../../../features/settings/hardwareCache.js'
 import { getModelFits } from '../../../features/settings/modelSuitability.js'
-import { requestModelInventory } from '../../../features/settings/modelInventory.js'
+import { requestModelInventory } from '../../../api/models.js'
 
 let hardwareSnapshotRequest = null
 let hardwareSnapshotForSession = null
 
 async function fetchHardwareSnapshot() {
-  const [response, inventory] = await Promise.all([
-    fetch('/api/system-info', { cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+  const [data, inventory] = await Promise.all([
+    readSystemInfo(),
     requestModelInventory().catch(() => null),
   ])
-  if (!response.ok) throw new Error('System info endpoint unavailable')
-  const data = await response.json()
   data.accelerated_gpus = Array.isArray(inventory?.accelerated_gpus) ? inventory.accelerated_gpus : null
   if (!isHardwareSnapshot(data)) throw new Error('Invalid hardware data')
   hardwareSnapshotForSession = data

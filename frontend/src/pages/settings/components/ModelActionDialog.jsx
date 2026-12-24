@@ -1,3 +1,4 @@
+import { checkModelSpace } from '../../../api/models.js'
 import { useEffect, useState } from 'react'
 import ModalDialog from '../../../components/Dialog/ModalDialog.jsx'
 import DeleteButton from '../../../components/Dialog/DeleteButton.jsx'
@@ -16,18 +17,8 @@ export default function ModelActionDialog({ model, action, onClose, onConfirm, l
   useEffect(() => {
     if (action !== 'download') return
     let active = true
-    fetch('/api/llm/models', { cache: 'no-store', signal: AbortSignal.timeout(6000) }).then(response => {
-      if (!response.ok) throw new Error('Disk space check failed')
-      return response.json()
-    }).then(data => {
-      const free = data?.free_bytes
-      const required = data?.required_bytes?.[model.value]
-      if (!Number.isSafeInteger(free) || free < 0 || !Number.isSafeInteger(required) || required <= 0) {
-        throw new Error('Invalid disk space data')
-      }
-      if (active) {
-        setSpaceCheck({ status: 'checked', free, required, drive: data.storage_drive })
-      }
+    checkModelSpace(model.value).then(space => {
+      if (active) setSpaceCheck({ status: 'checked', ...space })
     }).catch(() => {
       if (active) setSpaceCheck({ status: 'error' })
     })

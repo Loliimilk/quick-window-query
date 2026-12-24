@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { readModelCache } from '../../../features/settings/hardwareCache.js'
 import { preferredInstalledModel, readSettings, writeSettings } from '../../../features/settings/settingsStore.js'
-import { requestModelInventory } from '../../../features/settings/modelInventory.js'
+import { requestModelInventory } from '../../../api/models.js'
 
 function availableIds(models) {
   return models.filter(item => item.available).map(item => item.id)

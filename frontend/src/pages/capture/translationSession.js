@@ -1,3 +1,5 @@
+import { translateText } from '../../api/translation.js'
+
 const cache = new Map()
 const CACHE_LIMIT = 12
 const TIMEOUT_MS = 600_000
@@ -20,15 +22,7 @@ export function cancelSuperseded(key) {
 }
 
 async function translate(key, payload, signal) {
-  const response = await fetch('/api/translate', {
-    method: 'POST',
-    signal,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  })
-  if (!response.ok) return { key, error: errors[response.status] ?? 'translationFailed' }
-
-  const { translation } = await response.json()
+  const translation = await translateText(payload, signal)
   if (typeof translation !== 'string' || !translation.trim()) {
     return { key, error: 'translationInvalid' }
   }
@@ -45,7 +39,7 @@ export function requestTranslation(key, payload) {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS)
   const promise = translate(key, payload, controller.signal)
-    .catch(() => ({ key, error: 'translationFailed' }))
+    .catch(error => ({ key, error: errors[error.status] ?? 'translationFailed' }))
     .finally(() => {
       clearTimeout(timeout)
       if (pending?.controller === controller) pending = null

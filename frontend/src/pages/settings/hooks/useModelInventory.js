@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { preferredInstalledModel } from '../../../features/settings/settingsStore.js'
 import { readModelCache, writeModelCache } from '../../../features/settings/hardwareCache.js'
-import { requestModelInventory } from '../../../features/settings/modelInventory.js'
+import { changeModel, requestModelInventory } from '../../../api/models.js'
 
 function actionError(action, status) {
   if (status === 507) return 'noSpace'
@@ -60,35 +60,18 @@ export default function useModelInventory(onModelsLoaded) {
       setModelJobs(current => ({ ...current, [model.value]: 'checking' }))
     }
     try {
-      const response = await fetch('/api/llm/models', {
-        method: 'POST',
-        signal: AbortSignal.timeout(30000),
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: model.value, action })
-      })
-      if (!response.ok) {
-        if (response.status === 409) {
-          setModelRevision(current => current + 1)
-          if (action === 'download') {
-            setModelJobs(current => ({ ...current, [model.value]: 'downloading' }))
-            return
-          }
-          if (action === 'cancel') return
-        }
-        if (action === 'download') {
-          setModelJobs(current => ({ ...current, [model.value]: null }))
-        }
-        setModelActionError(actionError(action, response.status))
-        return
-      }
+      await changeModel(model.value, action)
       setModelJobs(current => ({ ...current, [model.value]: action === 'download' ? 'downloading' : null }))
       setModelRevision(current => current + 1)
-    } catch {
+    } catch (error) {
+      if (!error.status || error.status === 409) setModelRevision(current => current + 1)
+      if (error.status === 409 && action === 'cancel') return
       if (action === 'download') {
-        setModelJobs(current => ({ ...current, [model.value]: null }))
+        const job = error.status === 409 ? 'downloading' : null
+        setModelJobs(current => ({ ...current, [model.value]: job }))
+        if (job) return
       }
-      setModelActionError('error')
-      setModelRevision(current => current + 1)
+      setModelActionError(actionError(action, error.status))
     } finally {
       setPendingModel(null)
     }

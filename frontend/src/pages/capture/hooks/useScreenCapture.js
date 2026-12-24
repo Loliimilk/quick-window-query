@@ -1,28 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { readOcrResult, readCaptureState, setCapture } from '../../../api/capture.js'
 
 const POLL_MS = 750
-
-async function readResult(signal) {
-  const response = await fetch('/api/ocr-result', { cache: 'no-store', signal })
-  if (response.status === 204) return null
-  if (!response.ok) throw new Error('OCR result unavailable')
-  return response.json()
-}
-
-async function readState(signal) {
-  const response = await fetch('/api/capture', { cache: 'no-store', signal })
-  if (!response.ok) throw new Error('Capture unavailable')
-  return response.json()
-}
-
-function setCapture(active) {
-  return fetch('/api/capture', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ active })
-  })
-}
 
 export default function useScreenCapture() {
   const { t } = useTranslation()
@@ -39,10 +19,10 @@ export default function useScreenCapture() {
   useEffect(() => {
     mounted.current = true
     const controller = new AbortController()
-    readState(controller.signal).then(initial => {
+    readCaptureState(controller.signal).then(initial => {
       if (!controller.signal.aborted && !touched.current) setState(initial)
     }).catch(() => {})
-    readResult(controller.signal).then(initial => {
+    readOcrResult(controller.signal).then(initial => {
       if (!controller.signal.aborted && !touched.current && initial) {
         setResult(current => current ?? initial)
       }
@@ -63,10 +43,10 @@ export default function useScreenCapture() {
     let timer
     async function poll() {
       try {
-        const [next, frame] = await Promise.all([readState(signal), readResult(signal)])
+        const [next, frame] = await Promise.all([readCaptureState(signal), readOcrResult(signal)])
         // The last frame can arrive between the two responses.
         const finalFrame = !next.active && !next.processing && !frame
-          ? await readResult(signal) : frame
+          ? await readOcrResult(signal) : frame
         if (signal.aborted) return
         if (finalFrame) setResult(finalFrame)
         setState(next)
@@ -91,12 +71,7 @@ export default function useScreenCapture() {
     setIsBusy(true)
     setError('')
     try {
-      const response = await setCapture(!isCapturing)
-      if (!response.ok) {
-        setError(response.status === 409 ? 'captureBusy' : 'backendError')
-        return false
-      }
-      const next = await response.json()
+      const next = await setCapture(!isCapturing)
       const started = !isCapturing && Boolean(next.active)
       if (!mounted.current) {
         if (started) void setCapture(false).catch(() => {})
@@ -106,12 +81,12 @@ export default function useScreenCapture() {
       setState(next)
       if (started) setResult(null)
       if (isCapturing) {
-        const frame = await readResult()
+        const frame = await readOcrResult()
         if (frame) setResult(frame)
       }
       return started
-    } catch {
-      setError('backendError')
+    } catch (error) {
+      setError(error.method === 'POST' && error.status === 409 ? 'captureBusy' : 'backendError')
       return false
     } finally {
       setIsBusy(false)
