@@ -60,54 +60,39 @@ export function normalizeCanvas(value) {
   }
 }
 
-export function readCanvas() {
-  if (typeof window === 'undefined') {
-    return normalizeCanvas(null)
+function parseBoard(board) {
+  if (!Array.isArray(board?.nodes) || !Array.isArray(board.edges)) {
+    throw new Error('Invalid canvas')
   }
-
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    return normalizeCanvas(raw ? JSON.parse(raw) : null)
-  } catch {
-    return normalizeCanvas(null)
+  const normalized = normalizeCanvas(board)
+  if (normalized.nodes.length !== board.nodes.length || normalized.edges.length !== board.edges.length
+    || new Set(normalized.nodes.map(node => node.id)).size !== board.nodes.length
+    || board.nodes.some(node => node.type === 'text' && node.text != null && typeof node.text !== 'string')) {
+    throw new Error('Invalid canvas contents')
   }
-}
-
-export function writeCanvas(canvas) {
-  if (typeof window === 'undefined') {
-    return
-  }
-
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizeCanvas(canvas)))
-  } catch {
-    return
-  }
+  return normalized
 }
 
 export function readCanvases() {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(CANVASES_STORAGE_KEY) ?? 'null')
-    if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-      return {
-        [LEGACY_CANVAS_ID]: normalizeCanvas(stored[LEGACY_CANVAS_ID] ?? readCanvas()),
-        ...Object.fromEntries(Object.entries(stored).map(([id, value]) => [id, normalizeCanvas(value)]))
-      }
-    }
-  } catch { /* Preserve the old canvas if the new collection is invalid. */ }
-  return { [LEGACY_CANVAS_ID]: readCanvas() }
+  const raw = window.localStorage.getItem(CANVASES_STORAGE_KEY)
+  const stored = raw === null ? {} : JSON.parse(raw)
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    throw new Error('Invalid canvas collection')
+  }
+  const boards = Object.fromEntries(Object.entries(stored).map(([id, board]) => [id, parseBoard(board)]))
+  if (!boards[LEGACY_CANVAS_ID]) {
+    const legacy = window.localStorage.getItem(STORAGE_KEY)
+    boards[LEGACY_CANVAS_ID] = legacy === null ? emptyCanvas() : parseBoard(JSON.parse(legacy))
+  }
+  return boards
 }
 
-export function writeCanvases(canvases) {
-  try {
-    const normalized = Object.fromEntries(Object.entries(canvases).map(([id, value]) => [id, normalizeCanvas(value)]))
-    window.localStorage.setItem(CANVASES_STORAGE_KEY, JSON.stringify(normalized))
-    if (normalized[LEGACY_CANVAS_ID]) writeCanvas(normalized[LEGACY_CANVAS_ID])
-    else window.localStorage.removeItem(STORAGE_KEY)
-    return true
-  } catch {
-    return false
+export function serializeCanvases(canvases) {
+  // A deleted legacy board must not be reimported from the older storage key.
+  if (!canvases[LEGACY_CANVAS_ID] && window.localStorage.getItem(STORAGE_KEY) !== null) {
+    return JSON.stringify({ ...canvases, [LEGACY_CANVAS_ID]: emptyCanvas() })
   }
+  return JSON.stringify(canvases)
 }
 
 export function emptyCanvas() {

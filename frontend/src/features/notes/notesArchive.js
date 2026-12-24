@@ -1,5 +1,5 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import { CANVASES_STORAGE_KEY, emptyCanvas, normalizeCanvas } from './canvasStore.js'
+import { CANVASES_STORAGE_KEY, emptyCanvas, normalizeCanvas, serializeCanvases } from './canvasStore.js'
 import { createCanvasDocument, createFolder, EXPLORER_STORAGE_KEY } from './explorerStore.js'
 import { createManualNote, normalizeNote, NOTES_STORAGE_KEY } from './noteStore.js'
 import { getNoteLinkTitle } from './wikiLinks.js'
@@ -310,13 +310,12 @@ export function planNotesImport(input, notes, explorer, canvases, destination = 
   return { next, additions, notePreviews, duplicates, unsupported: input.unsupported ?? [] }
 }
 
-export function saveNotesSnapshot(next) {
+export function saveNotesSnapshot(next, saved = {}) {
   const storage = window.localStorage
-  const values = [
-    [NOTES_STORAGE_KEY, JSON.stringify(next.notes)],
-    [EXPLORER_STORAGE_KEY, JSON.stringify(next.explorer)],
-    [CANVASES_STORAGE_KEY, JSON.stringify(next.canvases)]
-  ]
+  const values = []
+  if (next.notes !== saved.notes) values.push([NOTES_STORAGE_KEY, JSON.stringify(next.notes)])
+  if (next.explorer !== saved.explorer) values.push([EXPLORER_STORAGE_KEY, JSON.stringify(next.explorer)])
+  if (next.canvases !== saved.canvases) values.push([CANVASES_STORAGE_KEY, serializeCanvases(next.canvases)])
   const previous = values.map(([key]) => [key, storage.getItem(key)])
   let written = 0
   try {

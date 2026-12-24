@@ -53,13 +53,29 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
   const [settings, setSettings] = useState(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('qwq-graph-settings') ?? '{}')
-      return { ...defaultGraphSettings, ...saved }
+      const result = { ...defaultGraphSettings }
+      for (const key of Object.keys(result)) {
+        const value = saved?.[key]
+        if (typeof value !== typeof result[key]) continue
+        if (typeof value === 'number' && !Number.isFinite(value)) continue
+        result[key] = value
+      }
+      return result
     } catch { return { ...defaultGraphSettings } }
   })
-  useEffect(() => { window.localStorage.setItem('qwq-graph-settings', JSON.stringify(settings)) }, [settings])
+  const [saveError, setSaveError] = useState(false)
+  const saveSettings = next => {
+    setSettings(next)
+    try {
+      window.localStorage.setItem('qwq-graph-settings', JSON.stringify(next))
+      setSaveError(false)
+    } catch {
+      setSaveError(true)
+    }
+  }
   const changeSetting = (key, value) => {
     if (key !== 'nodeSize' && key !== 'linkThickness') { setNodeOffsets(new Map()); userViewportRef.current = false }
-    setSettings(current => ({ ...current, [key]: value }))
+    saveSettings({ ...settings, [key]: value })
   }
   const [hoveredNodeId, setHoveredNodeId] = useState(null)
   const [focusedNodeId, setFocusedNodeId] = useState(null)
@@ -503,9 +519,15 @@ export default function GraphView({ notes, canvasDocuments, canvases, onOpenDocu
 
   return (
     <div className="notes-graph-view" style={{ '--graph-edge-width': settings.linkThickness }}>
+      {saveError && (
+        <div className="notes-save-error" role="alert">
+          {t('pages.notes.graphSaveFailed')}
+          <button type="button" onClick={() => saveSettings(settings)}>{t('pages.notes.retrySave')}</button>
+        </div>
+      )}
       <GraphSettings open={settingsOpen} onToggle={() => setSettingsOpen(value => !value)}
         settings={settings} onChange={changeSetting}
-        onReset={() => { setNodeOffsets(new Map()); userViewportRef.current = false; setSettings({ ...defaultGraphSettings }) }} t={t} />
+        onReset={() => { setNodeOffsets(new Map()); userViewportRef.current = false; saveSettings({ ...defaultGraphSettings }) }} t={t} />
       <svg
         ref={svgRef}
         className={`notes-graph-svg ${panning ? 'is-panning' : ''}`}

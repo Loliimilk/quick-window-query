@@ -47,7 +47,13 @@ export function useNotes() {
   const [initialRead] = useState(() => {
     const result = readNotes()
     if (result.error) return result
-    const { folders } = readExplorer()
+    let folders
+    try {
+      folders = readExplorer().folders
+    } catch {
+      // Defer folder migration until the notebook can be read safely.
+      return result
+    }
     return {
       ...result,
       notes: result.notes.map(note => note.sourceLanguage && languageForFolder(note.folderId, folders) !== note.sourceLanguage
@@ -149,10 +155,6 @@ export function useNotes() {
     ))
   }, [commitNotes])
 
-  const handleDeleteNote = useCallback(id => {
-    return commitNotes(currentNotes => currentNotes.filter(note => note.id !== id), false)
-  }, [commitNotes])
-
   const handleReorderNote = useCallback((draggedId, targetId, placement = 'before') => {
     if (!draggedId || !targetId || draggedId === targetId) return
 
@@ -184,7 +186,6 @@ export function useNotes() {
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,
-    handleDeleteNote,
     handleReorderNote
   }
 }

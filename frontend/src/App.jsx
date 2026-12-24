@@ -20,6 +20,7 @@ import {
 function App() {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState('logo')
+  const [layoutDraft, setLayoutDraft] = useState(null)
   const [openedNoteId, setOpenedNoteId] = useState(null)
   const [settingsStorageStatus, setSettingsStorageStatus] = useState(() => {
     readSettings()
@@ -60,7 +61,6 @@ function App() {
     handleAddPhraseToNotes,
     handleCreateNote,
     handleUpdateNote,
-    handleDeleteNote,
     handleReorderNote
   } = useNotes()
 
@@ -87,7 +87,8 @@ function App() {
           initialNoteId={openedNoteId}
           onCreateNote={handleCreateNote}
           onUpdateNote={handleUpdateNote}
-          onDeleteNote={handleDeleteNote}
+          layoutDraft={layoutDraft}
+          onLayoutDraft={setLayoutDraft}
           onReorderNote={handleReorderNote}
         />
       )

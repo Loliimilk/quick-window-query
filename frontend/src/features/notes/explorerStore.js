@@ -39,25 +39,23 @@ export function normalizeExplorer(value) {
   }
 }
 
-export function readExplorer() {
-  let saved
-  try {
-    saved = JSON.parse(window.localStorage.getItem(EXPLORER_STORAGE_KEY) ?? 'null')
-  } catch { /* Start from the built-in folders if the explorer cannot be read. */ }
+function validDocuments(items) {
+  return Array.isArray(items) && items.every(item =>
+    typeof item?.id === 'string' && item.id && typeof item.name === 'string'
+  ) && new Set(items.map(item => item.id)).size === items.length
+}
+
+export function readExplorer(canvases = readCanvases()) {
+  const raw = window.localStorage.getItem(EXPLORER_STORAGE_KEY)
+  const saved = raw === null ? null : JSON.parse(raw)
+  if (raw !== null && (!validDocuments(saved?.folders) || !validDocuments(saved?.canvases))) {
+    throw new Error('Invalid notebook explorer')
+  }
   const explorer = normalizeExplorer(saved)
   const legacyDocument = explorer.canvases.find(canvas => canvas.id === CANVAS_DOCUMENT_ID)
   explorer.canvases = explorer.canvases.filter(canvas => canvas.id !== CANVAS_DOCUMENT_ID)
-  if (readCanvases()[CANVAS_DOCUMENT_ID]?.nodes.length) {
+  if (canvases[CANVAS_DOCUMENT_ID]?.nodes.length) {
     explorer.canvases.push({ id: CANVAS_DOCUMENT_ID, name: legacyDocument?.name ?? '', folderId: noteLanguages.en.root })
   }
   return explorer
-}
-
-export function writeExplorer(explorer) {
-  try {
-    window.localStorage.setItem(EXPLORER_STORAGE_KEY, JSON.stringify(normalizeExplorer(explorer)))
-    return true
-  } catch {
-    return false
-  }
 }

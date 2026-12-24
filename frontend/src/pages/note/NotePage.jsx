@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useCanvas } from '../../features/notes/useCanvas.js'
-import { emptyCanvas, removeNoteFromCanvas } from '../../features/notes/canvasStore.js'
-import { createCanvasDocument, createFolder, readExplorer, writeExplorer } from '../../features/notes/explorerStore.js'
+import { emptyCanvas, readCanvases } from '../../features/notes/canvasStore.js'
+import { createCanvasDocument, createFolder, readExplorer } from '../../features/notes/explorerStore.js'
 import { getNoteTitle, matchesNote } from '../../features/notes/noteSelectors.js'
 import { exportNotes, planNotesImport, readNotesDrop, saveNotesSnapshot } from '../../features/notes/notesArchive.js'
 import { planFileDeletion, planFolderDeletion } from '../../features/notes/folderDeletion.js'
@@ -14,8 +14,7 @@ import {
   readWorkspace,
   writeWorkspace,
   updatePane,
-  removeDocumentFromPane,
-  removeDocumentFromWorkspace
+  removeDocumentFromPane
 } from '../../features/notes/workspaceStore.js'
 import { NotesExplorer } from './components/NotesExplorer.jsx'
 import { NotesImportDialog } from './components/NotesImportDialog.jsx'
@@ -29,7 +28,33 @@ import './styles/canvas.css'
 import './styles/graph.css'
 import './styles/responsive.css'
 
-function NotePage({
+function readLayout() {
+  try {
+    const canvases = readCanvases()
+    return { canvases, explorer: readExplorer(canvases) }
+  } catch {
+    return null
+  }
+}
+
+function NotePage(props) {
+  const { t } = useTranslation()
+  const [initial, setInitial] = useState(readLayout)
+  if (!initial) {
+    return (
+      <div role="alert" className="notes-save-error">
+        {t('pages.notes.layoutReadError')}
+        <button type="button" onClick={() => setInitial(readLayout())}>{t('pages.notes.retryRead')}</button>
+      </div>
+    )
+  }
+  return <Notebook {...props} initial={initial} />
+}
+
+function Notebook({
+  initial,
+  layoutDraft,
+  onLayoutDraft,
   notes = [],
   saveError = false,
   onRetrySave,
@@ -37,12 +62,10 @@ function NotePage({
   initialNoteId = null,
   onCreateNote,
   onUpdateNote,
-  onDeleteNote,
   onReorderNote
 }) {
   const { t } = useTranslation()
-  const [canvases, setCanvases, acceptImportedCanvases] = useCanvas()
-  const [explorer, setExplorer] = useState(() => readExplorer())
+  const { canvases, setCanvases, explorer, setExplorer, acceptSnapshot, flush } = useCanvas(initial, layoutDraft, onLayoutDraft)
   const canvasIds = useMemo(() => explorer.canvases.map(item => item.id), [explorer.canvases])
   const [workspaceState, setWorkspaceState] = useState(() => readWorkspace(notes, initialNoteId, canvasIds))
   const workspace = useMemo(() => normalizeWorkspace(workspaceState, notes, null, canvasIds), [workspaceState, notes, canvasIds])
@@ -85,8 +108,7 @@ function NotePage({
       return
     }
     onImportNotes(next.notes)
-    setExplorer(next.explorer)
-    acceptImportedCanvases(next.canvases)
+    acceptSnapshot(next)
     setImportInput(null)
     setArchiveError(null)
   }
@@ -109,7 +131,6 @@ function NotePage({
     writeWorkspace(workspace, notes, canvasIds)
   }, [workspace, notes, canvasIds])
 
-  useEffect(() => { writeExplorer(explorer) }, [explorer])
 
   const setCanvasFor = (id, update) => setCanvases(current => ({
     ...current,
@@ -157,13 +178,6 @@ function NotePage({
     if (id) openDocument(id)
   }
 
-  const deleteNote = id => {
-    if (onDeleteNote?.(id) !== true) return
-    setCanvases(current => Object.fromEntries(Object.entries(current)
-      .map(([canvasId, value]) => [canvasId, removeNoteFromCanvas(value, id)])))
-    setWorkspaceState(current => removeDocumentFromWorkspace(current, id))
-  }
-
   useEffect(() => {
     const handleKeyDown = event => {
       if (event.target.closest?.('dialog[open]')) return
@@ -195,12 +209,6 @@ function NotePage({
     setCanvases(current => ({ ...current, [document.id]: emptyCanvas() }))
     openDocument(document.id)
   }
-  const deleteCanvas = id => {
-    if (isLanguageCanvas(id) || !explorer.canvases.some(item => item.id === id)) return
-    setExplorer(current => ({ ...current, canvases: current.canvases.filter(item => item.id !== id) }))
-    setCanvases(current => Object.fromEntries(Object.entries(current).filter(([canvasId]) => canvasId !== id)))
-    setWorkspaceState(current => removeDocumentFromWorkspace(current, id))
-  }
   const requestNoteDelete = id => {
     const note = notes.find(item => item.id === id)
     if (note) setDeleteRequest({ kind: 'note', id, name: getNoteTitle(note, t) })
@@ -218,23 +226,17 @@ function NotePage({
   const fileDeletion = deleteRequest?.kind === 'files' ? planFileDeletion(deleteRequest.ids, deletionState) : null
   const hasFolderContents = folderDeletion && Object.values(folderDeletion.counts).some(count => count > 0)
   const confirmDelete = () => {
-    const { kind, id } = deleteRequest
-    if (kind === 'folder' || kind === 'files') {
-      const batch = folderDeletion ?? fileDeletion
-      if (!batch || (fileDeletion && !fileDeletion.count)) return
-      try {
-        saveNotesSnapshot(batch)
-      } catch {
-        setDeleteRequest(current => ({ ...current, error: true }))
-        return
-      }
-      onImportNotes(batch.notes)
-      setExplorer(batch.explorer)
-      acceptImportedCanvases(batch.canvases)
-      setWorkspaceState(batch.workspace)
+    const batch = folderDeletion ?? fileDeletion ?? planFileDeletion([deleteRequest.id], deletionState)
+    if (!batch.count && !folderDeletion) return
+    try {
+      saveNotesSnapshot(batch)
+    } catch {
+      setDeleteRequest(current => ({ ...current, error: true }))
+      return
     }
-    if (kind === 'canvas') deleteCanvas(id)
-    if (kind === 'note') deleteNote(id)
+    onImportNotes(batch.notes)
+    acceptSnapshot(batch)
+    setWorkspaceState(batch.workspace)
     setDeleteRequest(null)
   }
   const createNoteHere = (text = '', title = '') => onCreateNote?.(text, title, personalNoteDestination(explorer.activeFolderId))
@@ -309,7 +311,16 @@ function NotePage({
         />
       )}
       <main className="notes-workspace">
-        {saveError && <div className="notes-save-error" role="alert"><span>{t('pages.notes.notSaved')}</span><button type="button" onClick={onRetrySave}>{t('pages.notes.retrySave')}</button></div>}
+        {(layoutDraft || saveError) && (
+          <div className="notes-save-error" role="alert">
+            {saveError && <span>{t('pages.notes.notSaved')} </span>}
+            {layoutDraft && <span>{t('pages.notes.layoutSaveError')}</span>}
+            <button type="button" onClick={() => {
+              if (saveError) onRetrySave()
+              if (layoutDraft) flush()
+            }}>{t('pages.notes.retrySave')}</button>
+          </div>
+        )}
         <button
           type="button"
           className="notes-mobile-list-button"

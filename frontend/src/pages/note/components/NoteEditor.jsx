@@ -44,6 +44,7 @@ function NoteSentenceText({ note, activeExplanationId, onHoverExplanation }) {
 export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote, onOpenNote, t }) {
   const [hoveredExplanationId, setHoveredExplanationId] = useState(null)
   const activeExplanationId = hoveredExplanationId
+  const [clipboardError, setClipboardError] = useState(false)
   const [markdownMenu, setMarkdownMenu] = useState(null)
   const [externalLink, setExternalLink] = useState(null)
   const externalLinkDialogRef = useRef(null)
@@ -364,12 +365,19 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
           </details>
         )}
       </div>
+      {clipboardError && (
+        <div className="notes-save-error" role="alert">
+          {t('pages.notes.clipboardFailed')}
+          <button type="button" onClick={() => setClipboardError(false)}>OK</button>
+        </div>
+      )}
       {markdownMenu && (
         <MarkdownActionMenu
           text={markdown}
           selection={{ start: markdownMenu.start, end: markdownMenu.end }}
           position={markdownMenu}
           menuRef={markdownMenuRef}
+          onClipboardError={() => setClipboardError(true)}
           onRestoreSelection={restoreSelection}
           onExternalLink={setExternalLink}
           onInlineFormat={(marker, start, end) => {
@@ -384,6 +392,7 @@ export default function NoteEditor({ note, notes, canvasDocuments, onUpdateNote,
             const view = editorViewRef.current
             if (!view) return
             const current = view.state.doc.toString()
+            if (current !== markdown) return
             let prefix = 0
             while (prefix < current.length && prefix < nextText.length && current[prefix] === nextText[prefix]) prefix += 1
             let suffix = 0

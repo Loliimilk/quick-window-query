@@ -35,7 +35,7 @@ function ContextMenuIcon({ name }) {
   )
 }
 
-export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onEdit, onInlineFormat, onExternalLink, onClose, t }) {
+export default function MarkdownActionMenu({ text, selection, position, menuRef, onRestoreSelection, onClipboardError, onEdit, onInlineFormat, onExternalLink, onClose, t }) {
   const [openSubmenu, setOpenSubmenu] = useState(null)
   const [expandedRow, setExpandedRow] = useState(null)
   const [expandedRowLayout, setExpandedRowLayout] = useState(null)
@@ -236,7 +236,12 @@ export default function MarkdownActionMenu({ text, selection, position, menuRef,
     }
   }
   const clipboard = async cut => {
-    try { await navigator.clipboard?.writeText(selectedText) } catch { /* Browser clipboard permission can be unavailable. */ }
+    try {
+      await navigator.clipboard.writeText(selectedText)
+    } catch {
+      onClipboardError?.()
+      return false
+    }
     if (cut) return editSelection('', start)
   }
   const paste = async () => {

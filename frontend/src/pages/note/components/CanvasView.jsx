@@ -45,26 +45,19 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
     }
   }, [connectFrom, updateCanvas])
 
-  useEffect(() => {
-    const handleKeyDown = event => {
-      if (event.key === 'Escape') {
-        setConnecting(false)
-        setConnectFrom(null)
-        setMenuOpen(false)
-      }
-
-      const active = document.activeElement
-      const isEditing = active && ['INPUT', 'TEXTAREA'].includes(active.tagName)
-
-      if (!isEditing && (event.key === 'Delete' || event.key === 'Backspace') && selectedNodeId) {
-        event.preventDefault()
-        removeNode(selectedNodeId)
-      }
+  const handleKeyDown = event => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return
+    if (event.key === 'Escape') {
+      setConnecting(false)
+      setConnectFrom(null)
+      setMenuOpen(false)
+      return
     }
-
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [connectFrom, removeNode, selectedNodeId])
+    if (!selectedNodeId || !['Delete', 'Backspace'].includes(event.key)) return
+    if (event.target.isContentEditable || event.target.closest('input, textarea, select')) return
+    event.preventDefault()
+    removeNode(selectedNodeId)
+  }
 
   useEffect(() => {
     if (!menuOpen) {
@@ -157,6 +150,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
 
     event.stopPropagation()
     event.preventDefault()
+    event.currentTarget.closest('[data-canvas-node]').focus({ preventScroll: true })
     setSelectedNodeId(node.id)
     const startX = event.clientX
     const startY = event.clientY
@@ -332,7 +326,7 @@ function CanvasView({ canvas, setCanvas, notes, onOpenNote, t, isSplit, selected
   }
 
   return (
-    <section className="notes-canvas-panel" aria-label={t('pages.notes.canvasMode')}>
+    <section onKeyDown={handleKeyDown} className="notes-canvas-panel" aria-label={t('pages.notes.canvasMode')}>
       <div className="notes-canvas-toolbar">
         <div className="notes-canvas-add" ref={menuRef}>
           <button

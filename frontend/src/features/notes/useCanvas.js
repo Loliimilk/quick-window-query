@@ -1,33 +1,48 @@
-import { useEffect, useRef, useState } from 'react'
-import { readCanvases, writeCanvases } from './canvasStore.js'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { saveNotesSnapshot } from './notesArchive.js'
 
-export function useCanvas() {
-  const [canvases, setCanvases] = useState(() => readCanvases())
-  const imported = useRef(null)
+export function useCanvas(initial, draft, onLayoutDraft) {
+  const [canvases, setCanvases] = useState(draft?.canvases ?? initial.canvases)
+  const [explorer, setExplorer] = useState(draft?.explorer ?? initial.explorer)
+  const saved = useRef(initial)
+  const pending = useRef(null)
 
-  useEffect(() => {
-    let pending = true
-    const saveCanvas = () => {
-      pending = false
-      if (imported.current === null || imported.current === canvases) writeCanvases(canvases)
+  const flush = useCallback(() => {
+    const next = pending.current
+    if (!next) return
+    try {
+      saveNotesSnapshot(next, saved.current)
+    } catch {
+      onLayoutDraft(next)
+      return
     }
-    const timer = window.setTimeout(saveCanvas, 180)
-    window.addEventListener('pagehide', saveCanvas)
+    saved.current = next
+    pending.current = null
+    onLayoutDraft(null)
+  }, [onLayoutDraft])
 
+  useLayoutEffect(() => {
+    if (saved.current.canvases === canvases && saved.current.explorer === explorer) return
+    pending.current = { canvases, explorer }
+    const timer = window.setTimeout(flush, 180)
+    return () => window.clearTimeout(timer)
+  }, [canvases, explorer, flush])
+
+  useLayoutEffect(() => {
+    window.addEventListener('pagehide', flush)
     return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('pagehide', saveCanvas)
-      if (pending) saveCanvas()
+      window.removeEventListener('pagehide', flush)
+      flush()
     }
-  }, [canvases])
+  }, [flush])
 
-  useEffect(() => {
-    if (imported.current === canvases) imported.current = null
-  }, [canvases])
-
-  const acceptImportedCanvases = next => {
-    imported.current = next
-    setCanvases(next)
+  function acceptSnapshot(next) {
+    saved.current = { canvases: next.canvases, explorer: next.explorer }
+    pending.current = null
+    onLayoutDraft(null)
+    setCanvases(next.canvases)
+    setExplorer(next.explorer)
   }
-  return [canvases, setCanvases, acceptImportedCanvases]
+
+  return { canvases, setCanvases, explorer, setExplorer, acceptSnapshot, flush }
 }
