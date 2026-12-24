@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from io import BytesIO
 from pathlib import Path
 from time import perf_counter
@@ -20,47 +20,105 @@ logger = logging.getLogger(__name__)
 request_lock = asyncio.Lock()
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_IMAGE_PIXELS = 34_000_000
+WINDOWS_OCR_COMMAND = (
+    "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+    "-File", str(Path(__file__).with_name("windows_ocr.ps1")),
+)
+START_TIMEOUT = 10
+FRAME_TIMEOUT = 8
 
 
 class WindowsReader:
     def __init__(self):
-        script = Path(__file__).with_name("windows_ocr.ps1")
-        self.process = subprocess.Popen(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, encoding="utf-8", creationflags=subprocess.CREATE_NO_WINDOW,
+        self.process = None
+        self.ready = False
+
+    def is_ready(self):
+        return self.ready and self.process.returncode is None
+
+    async def start(self):
+        try:
+            await asyncio.wait_for(self._start_process(), START_TIMEOUT)
+            self.ready = True
+        finally:
+            if not self.ready:
+                await self.close()
+
+    async def _start_process(self):
+        self.process = await asyncio.create_subprocess_exec(
+            *WINDOWS_OCR_COMMAND, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), limit=4 * 1024 * 1024,
         )
-        if self.process.stdout.readline().strip() != "ready":
-            self.close()
+        greeting = await self.process.stdout.readline()
+        if greeting.strip() != b"ready" or self.process.returncode is not None:
             raise RuntimeError("Windows OCR could not start")
 
-    def read(self, packet):
-        with Image.open(BytesIO(packet)) as image:
-            if max(image.size) > 2048:
-                image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
-                buffer = BytesIO()
-                image.save(buffer, format="PNG")
-                packet = buffer.getvalue()
-        self.process.stdin.write(base64.b64encode(packet).decode("ascii") + "\n")
-        self.process.stdin.flush()
-        result = json.loads(self.process.stdout.readline())
-        if "error" in result:
-            raise RuntimeError(result["error"])
-        return result["lines"]
-
-    def close(self):
-        self.process.terminate()
-        self.process.wait()
-        self.process.stdin.close()
-        self.process.stdout.close()
-
-
-def create_reader():
-    if os.name == "nt" and os.getenv("QWQ_OCR_ENGINE") != "easyocr":
+    async def close(self):
+        self.ready = False
+        process, self.process = self.process, None
+        if process is None:
+            return
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+        process.stdin.close()
         try:
-            return WindowsReader()
-        except (OSError, RuntimeError):
+            await asyncio.wait_for(process.wait(), 2)
+        except asyncio.TimeoutError:
+            logger.warning("Windows OCR process did not exit in time")
+
+    async def _exchange(self, frame):
+        self.process.stdin.write(frame)
+        await self.process.stdin.drain()
+        reply = await self.process.stdout.readline()
+        if not reply:
+            raise EOFError("Windows OCR closed its output")
+        result = json.loads(reply)
+        lines = result.get("lines") if isinstance(result, dict) else None
+        if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+            raise ValueError("Invalid Windows OCR response")
+        return lines
+
+    async def read(self, frame):
+        for attempt in range(2):
+            try:
+                if not self.is_ready():
+                    await self.close()
+                    await self.start()
+                return await asyncio.wait_for(self._exchange(frame), FRAME_TIMEOUT)
+            except asyncio.CancelledError:
+                await self.close()
+                raise
+            except (OSError, EOFError, ValueError, RuntimeError, asyncio.TimeoutError) as error:
+                # Discard both pipes so a late reply cannot be used for the next frame.
+                await self.close()
+                if attempt:
+                    raise HTTPException(503, "Windows OCR is unavailable") from error
+                logger.warning("Restarting Windows OCR after %s", type(error).__name__)
+
+
+def prepare_windows_frame(packet):
+    with Image.open(BytesIO(packet)) as image:
+        if max(image.size) > 2048:
+            image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+            buffer = BytesIO()
+            image.save(buffer, format="PNG")
+            packet = buffer.getvalue()
+    return base64.b64encode(packet) + b"\n"
+
+
+async def create_reader(worker):
+    if os.name == "nt" and os.getenv("QWQ_OCR_ENGINE") != "easyocr":
+        reader = WindowsReader()
+        try:
+            await reader.start()
+            return reader
+        except (OSError, RuntimeError, ValueError, asyncio.TimeoutError):
             logger.warning("Windows OCR unavailable, using EasyOCR", exc_info=True)
+    return await asyncio.get_running_loop().run_in_executor(worker, create_easyocr_reader)
+
+
+def create_easyocr_reader():
     os.environ.setdefault("OMP_NUM_THREADS", "4")
     os.environ.setdefault("MKL_NUM_THREADS", "4")
     import cv2
@@ -81,13 +139,13 @@ def create_reader():
 async def load_reader(app: FastAPI):
     print("[OCR] Loading OCR engine...", flush=True)
     try:
-        app.state.reader = await asyncio.get_running_loop().run_in_executor(app.state.worker, create_reader)
+        app.state.reader = await create_reader(app.state.worker)
         app.state.reader_error = None
         print("[OCR] Model ready; waiting for PNG frames.", flush=True)
     except Exception as error:
         app.state.reader_error = str(error)
         print(f"[OCR] Model failed to load: {error}", flush=True)
-        logger.exception("Could not load EasyOCR model")
+        logger.exception("Could not load OCR engine")
 
 
 @asynccontextmanager
@@ -101,9 +159,11 @@ async def lifespan(app: FastAPI):
     finally:
         if not reader_task.done():
             reader_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await reader_task
         reader = app.state.reader
         if isinstance(reader, WindowsReader):
-            reader.close()
+            await reader.close()
         app.state.worker.shutdown(wait=False, cancel_futures=True)
 
 
@@ -122,13 +182,13 @@ async def health():
             status_code=503,
             content={"status": "loading", "error": app.state.reader_error},
         )
+    reader = app.state.reader
+    if isinstance(reader, WindowsReader) and not reader.is_ready():
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
     return {"status": "ok"}
 
 
 def recognize(reader, packet: bytes) -> list[str]:
-    if isinstance(reader, WindowsReader):
-        return reader.read(packet)
-
     import numpy as np
 
     with Image.open(BytesIO(packet)) as image:
@@ -269,7 +329,12 @@ async def receive(request: Request):
         raise HTTPException(status_code=503, detail="OCR is still processing the previous frame")
     async with request_lock:
         started = perf_counter()
-        results = await asyncio.get_running_loop().run_in_executor(app.state.worker, recognize, reader, packet)
+        loop = asyncio.get_running_loop()
+        if isinstance(reader, WindowsReader):
+            frame = await loop.run_in_executor(app.state.worker, prepare_windows_frame, packet)
+            results = await reader.read(frame)
+        else:
+            results = await loop.run_in_executor(app.state.worker, recognize, reader, packet)
     text = " ".join(results)
     summary = text if len(text) <= 1000 else text[:1000] + "…"
     print(
