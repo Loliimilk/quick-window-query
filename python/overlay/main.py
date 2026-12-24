@@ -8,6 +8,7 @@ from PyQt5.QtGui import QRegion, QPainter, QPen
 
 class SmoothOverlay(QWidget):
     bounds_request_finished = pyqtSignal(object)
+    capture_state_received = pyqtSignal(bool)
 
     def __init__(self):
         super().__init__()
@@ -27,7 +28,16 @@ class SmoothOverlay(QWidget):
         self.request_in_flight = False
         api_address = os.environ.get("QWQ_API_ADDR", "127.0.0.1:18743")
         self.bounds_url = f"http://{api_address}/update-bounds"
+        self.capture_url = f"http://{api_address}/capture"
+        self.capture_poll_in_flight = False
+        self.capture_state_received.connect(self.apply_capture_visibility)
         self.bounds_request_finished.connect(self.handle_bounds_request_finished)
+
+        self.capture_timer = QTimer(self)
+        self.capture_timer.setInterval(200)
+        self.capture_timer.timeout.connect(self.poll_capture_state)
+        self.capture_timer.start()
+        QTimer.singleShot(0, self.poll_capture_state)
 
         self.retry_timer = QTimer(self)
         self.retry_timer.setSingleShot(True)
@@ -39,6 +49,33 @@ class SmoothOverlay(QWidget):
         self.static_timer.setInterval(300) 
         self.static_timer.timeout.connect(self.send_bounds_to_go)
         QTimer.singleShot(100, self.send_bounds_to_go)
+
+    def poll_capture_state(self):
+        if self.capture_poll_in_flight:
+            return
+        self.capture_poll_in_flight = True
+
+        def request_state():
+            active = False
+            try:
+                response = requests.get(self.capture_url, timeout=(1.0, 2.0))
+                response.raise_for_status()
+                active = response.json().get("active") is True
+            except (requests.exceptions.RequestException, ValueError):
+                pass
+            self.capture_state_received.emit(active)
+
+        threading.Thread(target=request_state, daemon=True).start()
+
+    @pyqtSlot(bool)
+    def apply_capture_visibility(self, active):
+        self.capture_poll_in_flight = False
+        if active and not self.isVisible():
+            self.show()
+            self.send_bounds_to_go()
+        elif not active and self.isVisible():
+            self.current_action = None
+            self.hide()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -183,6 +220,6 @@ class SmoothOverlay(QWidget):
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     overlay = SmoothOverlay()
-    overlay.show()
     sys.exit(app.exec_())

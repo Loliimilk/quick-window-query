@@ -132,6 +132,17 @@ function CapturePage({ onAddPhraseToNotes }) {
   const [serviceError, setServiceError] = useState('')
   const [hasBounds, setHasBounds] = useState(false)
   const captureControlTouched = useRef(false)
+  const captureStartedByPage = useRef(false)
+
+  useEffect(() => () => {
+    if (!captureStartedByPage.current) return
+    captureStartedByPage.current = false
+    void fetch('/api/capture', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ active: false })
+    }).catch(() => {})
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -236,6 +247,7 @@ function CapturePage({ onAddPhraseToNotes }) {
       }
       if (!response.ok) throw new Error(t('pages.home.backendError'))
       const state = await response.json()
+      captureStartedByPage.current = Boolean(active && state.active)
       if (!active) {
         const resultResponse = await fetch('/api/ocr-result', { cache: 'no-store' })
         if (resultResponse.status === 200) {
