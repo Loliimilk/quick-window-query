@@ -47,6 +47,7 @@ function requestHardwareSnapshot(force = false) {
         const data = await response.json()
         data.accelerated_gpus = Array.isArray(inventory?.accelerated_gpus)
           ? inventory.accelerated_gpus : null
+        if (!isHardwareSnapshot(data)) throw new Error('Invalid hardware data')
         const checkedAt = Date.now()
         hardwareSnapshotForSession = { data, checkedAt }
         hardwareSnapshotError = null
@@ -102,6 +103,17 @@ function modelDisplayName(model, t) {
 }
 
 
+function isHardwareSnapshot(data) {
+  const validDevices = devices => devices == null || (
+    Array.isArray(devices) && devices.every(device => typeof device?.name === 'string')
+  )
+  return Number.isFinite(data?.total_ram_gib)
+    && (data.cpu == null || typeof data.cpu === 'string')
+    && (data.gpus == null || (Array.isArray(data.gpus) && data.gpus.every(name => typeof name === 'string')))
+    && validDevices(data.accelerated_gpus)
+    && validDevices(data.nvidia_gpus)
+}
+
 function readHardwareCache() {
   if (typeof window === 'undefined') return null
 
@@ -109,7 +121,7 @@ function readHardwareCache() {
     const raw = window.localStorage.getItem(HARDWARE_CACHE_KEY)
     if (!raw) return null
     const cache = JSON.parse(raw)
-    if (!cache?.data || !Number.isFinite(cache.checkedAt)) return null
+    if (!isHardwareSnapshot(cache?.data) || !Number.isFinite(cache.checkedAt)) return null
     return cache
   } catch {
     return null
@@ -417,7 +429,7 @@ function HardwareSummary({ hardware, scanState, scanMessage, onScan, locale, t }
             type="button"
             className="settings-action-button settings-hardware-refresh"
             disabled={scanState === 'scanning'}
-            onClick={() => onScan(true)}
+            onClick={onScan}
           >
             {t(`pages.settings.hardware.${scanState === 'scanning' ? 'scanning' : 'chooseButton'}`)}
           </button>
@@ -425,7 +437,7 @@ function HardwareSummary({ hardware, scanState, scanMessage, onScan, locale, t }
       </div>
     </details>
     {scanState === 'error' && (
-      <button type="button" className="settings-action-button settings-hardware-retry" onClick={() => onScan(true)}>
+      <button type="button" className="settings-action-button settings-hardware-retry" onClick={onScan}>
         {t('pages.settings.hardware.retry')}
       </button>
     )}
@@ -656,7 +668,12 @@ function Settings() {
   const [cachedHardware] = useState(readHardwareCache)
   const [hardware, setHardware] = useState(() => cachedHardware?.data ?? null)
   const [scanState, setScanState] = useState(() => cachedHardware?.data ? 'ready' : 'scanning')
-  const [scanMessage, setScanMessage] = useState('')
+  const [scanResult, setScanResult] = useState(null)
+  const scanMessage = scanResult
+    ? t(`pages.settings.hardware.${scanResult.key}`, scanResult.model
+      ? { model: modelDisplayName(scanResult.model, t) } : {})
+    : ''
+  const inventoryRetryMs = useRef(1500)
   const [captureSyncState, setCaptureSyncState] = useState('ready')
   const captureSyncRevision = useRef(0)
   const currentLanguage = i18n.language
@@ -664,23 +681,24 @@ function Settings() {
   useEffect(() => {
     let cancelled = false
     let timer
-    fetch('/api/llm/models', { cache: 'no-store' })
+    const refresh = () => setModelRevision(current => current + 1)
+    fetch('/api/llm/models', { cache: 'no-store', signal: AbortSignal.timeout(6000) })
       .then(response => {
         if (!response.ok) throw new Error('Local model service unavailable')
         return response.json()
       })
       .then(inventory => {
         if (cancelled) return
+        if (!Array.isArray(inventory.models)) throw new Error('Invalid model inventory')
+        inventoryRetryMs.current = 1500
         setInventoryError(false)
-        if (Array.isArray(inventory.models)) writeModelCache(inventory.models)
-        const available = Array.isArray(inventory.models)
-          ? inventory.models.filter(model => model?.available).map(model => model.id)
-          : []
+        writeModelCache(inventory.models)
+        const available = inventory.models.filter(model => model.available).map(model => model.id)
         const jobs = Object.fromEntries((inventory.models ?? []).map(model => [model.id, model.job]))
         setModelProgress(Object.fromEntries((inventory.models ?? []).map(model => [model.id, model.progress])))
         setModelJobs(jobs)
         if (Object.values(jobs).some(job => job === 'downloading' || job === 'cancelling')) {
-          timer = window.setTimeout(() => setModelRevision(current => current + 1), 1500)
+          timer = window.setTimeout(refresh, 1500)
         }
         setInstalledModels(available)
         const preferred = preferredInstalledModel(inventory, available)
@@ -695,6 +713,8 @@ function Settings() {
       .catch(() => {
         if (!cancelled) {
           setInventoryError(true)
+          timer = window.setTimeout(refresh, inventoryRetryMs.current)
+          inventoryRetryMs.current = Math.min(30000, inventoryRetryMs.current * 2)
         }
       })
     return () => { cancelled = true; window.clearTimeout(timer) }
@@ -716,9 +736,14 @@ function Settings() {
         if (action === 'download') {
           setModelJobs(current => ({ ...current, [model.value]: null }))
         }
-        setModelActionError(response.status === 507
-          ? 'noSpace'
-          : response.status === 503 ? 'connection' : 'error')
+        setModelActionError(
+          response.status === 507 ? 'noSpace'
+            : response.status === 503 ? 'connection'
+              : action === 'download' && response.status === 502 ? 'sourceInvalid'
+                : action === 'download' && response.status === 409 ? 'alreadyRunning'
+                  : action === 'delete' && response.status === 409 ? 'deleteFailed'
+                    : 'error'
+        )
         return
       }
       setModelJobs(current => ({ ...current, [model.value]: action === 'download' ? 'downloading' : null }))
@@ -757,35 +782,29 @@ function Settings() {
     }
   }, [applyCaptureInterval])
 
-  const scanHardware = useCallback(async (applyRecommendation = false) => {
+  const scanHardware = useCallback(async () => {
     setScanState('scanning')
-    setScanMessage('')
+    setScanResult(null)
 
     try {
       const { data } = await requestHardwareSnapshot(true)
       setHardware(data)
-      if (applyRecommendation) {
-        const candidates = getModelFits(data).filter(model =>
-          installedModels?.includes(model.value) && model.fit !== 'insufficient'
-        )
-        const bestModel = candidates.find(model => model.fit === 'ideal') ?? candidates[0]
-        if (bestModel) {
-          commitSettings({ localLlmModel: bestModel.value })
-          setScanMessage(t('pages.settings.hardware.applied', { model: modelDisplayName(bestModel, t) }))
-        } else {
-          const hasLocalModel = localLlmModels.some(model => installedModels?.includes(model.value))
-          setScanMessage(t(`pages.settings.hardware.${installedModels === null
-            ? 'inventoryUnavailable' : hasLocalModel ? 'noModelFitsHint' : 'noModelInstalled'}`))
-        }
+      const candidates = getModelFits(data).filter(model =>
+        installedModels?.includes(model.value) && model.fit !== 'insufficient'
+      )
+      const bestModel = candidates.find(model => model.fit === 'ideal') ?? candidates[0]
+      if (bestModel) {
+        setScanResult({ key: 'applied', model: bestModel })
       } else {
-        setScanMessage(t('pages.settings.hardware.scanComplete'))
+        const hasLocalModel = localLlmModels.some(model => installedModels?.includes(model.value))
+        setScanResult({ key: installedModels === null
+          ? 'inventoryUnavailable' : hasLocalModel ? 'noModelFitsHint' : 'noModelInstalled' })
       }
       setScanState('ready')
     } catch {
       setScanState('error')
-      setScanMessage(t('pages.settings.hardware.error'))
     }
-  }, [commitSettings, installedModels, t])
+  }, [installedModels])
 
   useEffect(() => {
     if (cachedHardware?.data) return
