@@ -540,7 +540,7 @@ function LocalModelPicker({ value, installedModels, inventoryError, modelJobs, m
         scanState={scanState}
         scanMessage={scanMessage}
         onScan={onScan}
-        locale={currentLanguage}
+        locale={locale}
         t={t}
       />
     </div>
