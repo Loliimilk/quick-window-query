@@ -1,4 +1,4 @@
-const HARDWARE_CACHE_KEY = 'qwq.hardware-check.v6'
+const HARDWARE_CACHE_KEY = 'qwq.hardware-check.v7'
 const MODEL_CACHE_KEY = 'qwq.model-inventory.v1'
 
 export function isHardwareSnapshot(data) {

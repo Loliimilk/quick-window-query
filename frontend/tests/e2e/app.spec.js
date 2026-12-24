@@ -157,6 +157,31 @@ test('malformed note text blocks writes and retry leaves the original intact', a
   await expect(page.locator('.notes-page')).toBeVisible()
 })
 
+test('a new hardware scan refreshes the selected GPU and assigned layers', async ({ page }) => {
+  let layers = 29
+  await page.route('**/api/system-info', route => route.fulfill({ json: {
+    total_ram_gib: 8, cpu: 'CPU', cpu_cores: 8, cpu_threads: 16,
+    nvidia_gpus: [{ name: 'Other GPU', total_vram_gib: 24 }],
+  } }))
+  await page.route('**/api/llm/models', route => route.fulfill({ json: {
+    ...inventory,
+    accelerated_gpus: [{
+      name: 'Selected GPU', total_vram_gib: 8, free_vram_gib: layers ? 8 : 0,
+      offload: { 'qwen2.5': { layers, total_layers: 29 } },
+    }],
+  } }))
+  await page.goto('/')
+  await page.locator('#buttonsettings').click()
+  await page.locator('.settings-hardware summary').click()
+  await expect(page.locator('.settings-hardware-facts')).toContainText('Selected GPU')
+  const first = page.locator('.settings-suitability-marker').first()
+  await expect(first).toHaveClass(/is-ideal/)
+  layers = 0
+  await page.locator('.settings-hardware-refresh').click()
+  await expect(first).toHaveClass(/is-insufficient/)
+  await expect(first).toHaveAttribute('aria-label', /low VRAM|мало видеопамяти/i)
+})
+
 test('download stays disabled until retry confirms enough free space', async ({ page }) => {
   await page.goto('/')
   await page.locator('#buttonsettings').click()

@@ -7,10 +7,10 @@ import { requestModelInventory } from '../../../api/models.js'
 let hardwareSnapshotRequest = null
 let hardwareSnapshotForSession = null
 
-async function fetchHardwareSnapshot() {
+async function fetchHardwareSnapshot(force) {
   const [data, inventory] = await Promise.all([
     readSystemInfo(),
-    requestModelInventory().catch(() => null),
+    requestModelInventory(force).catch(() => null),
   ])
   data.accelerated_gpus = Array.isArray(inventory?.accelerated_gpus) ? inventory.accelerated_gpus : null
   if (!isHardwareSnapshot(data)) throw new Error('Invalid hardware data')
@@ -22,7 +22,7 @@ async function fetchHardwareSnapshot() {
 function requestHardwareSnapshot(force = false) {
   if (hardwareSnapshotRequest) return hardwareSnapshotRequest
   if (!force && hardwareSnapshotForSession) return Promise.resolve(hardwareSnapshotForSession)
-  hardwareSnapshotRequest = fetchHardwareSnapshot().finally(() => { hardwareSnapshotRequest = null })
+  hardwareSnapshotRequest = fetchHardwareSnapshot(force).finally(() => { hardwareSnapshotRequest = null })
   return hardwareSnapshotRequest
 }
 

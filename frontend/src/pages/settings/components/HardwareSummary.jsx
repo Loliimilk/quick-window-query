@@ -1,10 +1,8 @@
 import ModelSuitability from './ModelSuitability.jsx'
 
 export default function HardwareSummary({ hardware, suitability, scanState, scanMessage, onScan, locale, t }) {
-  const detectedGPUs = hardware?.accelerated_gpus?.length
-    ? hardware.accelerated_gpus : (hardware?.nvidia_gpus ?? [])
   const graphicsCards = Array.isArray(hardware?.gpus) ? hardware.gpus : []
-  const gpu = [...detectedGPUs].sort((a, b) => Number(b.total_vram_gib) - Number(a.total_vram_gib))[0]
+  const gpu = hardware?.accelerated_gpus?.[0] ?? hardware?.nvidia_gpus?.[0]
   const gpuName = gpu?.name ?? graphicsCards[0]
   const formatMemory = value => Number(value).toLocaleString(locale, { maximumFractionDigits: 1 })
   const cpuSummary = hardware?.cpu

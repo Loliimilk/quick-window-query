@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -26,7 +27,7 @@ class TranslationTests(unittest.IsolatedAsyncioTestCase):
             patch.object(service, "MODELS_DIR", root),
             patch.object(service, "translations", service.TranslationQueue()),
             patch.dict(sys.modules, {"llama_cpp": self.runtime}),
-            patch.dict(service.os.environ, {"QWQ_LLM_GPU_LAYERS": "0"}),
+            patch.dict(os.environ, {"QWQ_LLM_GPU_LAYERS": "0"}),
         ):
             override.start()
             self.addCleanup(override.stop)

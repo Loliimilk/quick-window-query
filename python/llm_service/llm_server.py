@@ -1,10 +1,8 @@
 """Public, local OCR-text translation service."""
 
 import json
-import os
-import ctypes
+import logging
 from contextlib import asynccontextmanager
-from functools import lru_cache
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -15,14 +13,18 @@ from pydantic import BaseModel, Field, field_validator
 
 if __package__:
     from .api_contract import MAX_TEXT_CHARACTERS, create_app
+    from .gpu import list_offload_devices
     from .model_downloads import DownloadManager
     from .translation_queue import TranslationQueue
 else:
     from api_contract import MAX_TEXT_CHARACTERS, create_app
+    from gpu import list_offload_devices
     from model_downloads import DownloadManager
     from translation_queue import TranslationQueue
 
 
+logger = logging.getLogger(__name__)
+DEFAULT_CONTEXT_SIZE = 4096
 MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
 MODEL_FILES = {
     "qwen2.5": "qwen2.5.gguf",
@@ -80,58 +82,15 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/models")
-def list_models():
+def model_inventory(context_size):
     inventory = downloads.inventory()
-    inventory["accelerated_gpus"] = list_offload_devices()
+    inventory["accelerated_gpus"] = list_offload_devices(MODEL_EXPECTED_BYTES, context_size)
     return inventory
 
 
-@lru_cache(maxsize=1)
-def list_offload_devices():
-    """Query the loaded GGML backend registry without opening model weights."""
-    try:
-        from llama_cpp import llama_cpp
-
-        llama_cpp.llama_backend_init()
-        if not llama_cpp.llama_supports_gpu_offload():
-            return []
-
-        library = Path(llama_cpp._lib._name)
-        registry = ctypes.CDLL(str(library.with_name(library.name.replace("llama", "ggml"))))
-        base = ctypes.CDLL(str(library.with_name(library.name.replace("llama", "ggml-base"))))
-        registry.ggml_backend_dev_count.argtypes = []
-        registry.ggml_backend_dev_count.restype = ctypes.c_size_t
-        registry.ggml_backend_dev_get.argtypes = [ctypes.c_size_t]
-        registry.ggml_backend_dev_get.restype = ctypes.c_void_p
-        base.ggml_backend_dev_type.argtypes = [ctypes.c_void_p]
-        base.ggml_backend_dev_type.restype = ctypes.c_int
-        base.ggml_backend_dev_description.argtypes = [ctypes.c_void_p]
-        base.ggml_backend_dev_description.restype = ctypes.c_char_p
-        base.ggml_backend_dev_memory.argtypes = [
-            ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)
-        ]
-        base.ggml_backend_dev_memory.restype = None
-
-        devices = []
-        for index in range(registry.ggml_backend_dev_count()):
-            device = registry.ggml_backend_dev_get(index)
-            if not device:
-                continue
-            kind = base.ggml_backend_dev_type(device)
-            if kind not in (1, 2):  # GGML GPU and integrated GPU
-                continue
-            name = base.ggml_backend_dev_description(device) or b"GPU"
-            free, total = ctypes.c_size_t(), ctypes.c_size_t()
-            base.ggml_backend_dev_memory(device, ctypes.byref(free), ctypes.byref(total))
-            devices.append({
-                "name": name.decode("utf-8", errors="replace"),
-                "free_vram_gib": round(free.value / 1024**3, 2) if kind == 1 else None,
-                "total_vram_gib": round(total.value / 1024**3, 2) if kind == 1 else None,
-            })
-        return devices
-    except (AttributeError, ImportError, OSError, ValueError):
-        return []
+@app.get("/models")
+def list_models():
+    return model_inventory(DEFAULT_CONTEXT_SIZE)
 
 
 class ModelAction(BaseModel, extra="forbid"):
@@ -145,7 +104,28 @@ async def manage_model(request: ModelAction):
     return {"ok": True}
 
 
-def run_local_model(model_name, run, *, context_size=4096, job=None):
+def _load_model(runtime, model_name, path, context_size, job):
+    devices = list_offload_devices(MODEL_EXPECTED_BYTES, context_size)
+    options = dict(model_path=str(path), n_ctx=context_size, verbose=False)
+    if job:
+        job.check()
+    if devices:
+        gpu = devices[0]
+        layers = gpu["offload"][model_name]["layers"]
+        if layers:
+            try:
+                return runtime.Llama(
+                    **options, n_gpu_layers=layers, main_gpu=gpu["index"],
+                    split_mode=runtime.LLAMA_SPLIT_MODE_NONE,
+                )
+            except (MemoryError, OSError, RuntimeError, ValueError):
+                if job:
+                    job.check()
+                logger.warning("GPU model initialization failed, retrying on CPU.")
+    return runtime.Llama(**options, n_gpu_layers=0, offload_kqv=False, op_offload=False)
+
+
+def run_local_model(model_name, run, *, context_size=DEFAULT_CONTEXT_SIZE, job=None):
     global loaded_model
 
     model_path = MODELS_DIR / MODEL_FILES[model_name]
@@ -166,14 +146,7 @@ def run_local_model(model_name, run, *, context_size=4096, job=None):
             ) from error
 
         try:
-            if job:
-                job.check()
-            loaded_model = llama_cpp.Llama(
-                model_path=str(model_path),
-                n_ctx=context_size,
-                n_gpu_layers=int(os.getenv("QWQ_LLM_GPU_LAYERS", "0")),
-                verbose=False,
-            )
+            loaded_model = _load_model(llama_cpp, model_name, model_path, context_size, job)
             if job:
                 job.check()
                 # Keep the C callback alive until the context is closed in finally.

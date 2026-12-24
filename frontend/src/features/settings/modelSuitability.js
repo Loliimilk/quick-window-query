@@ -2,7 +2,6 @@ import { localLlmModels } from './modelCatalog.js'
 
 const SYSTEM_MEMORY_RESERVE_GIB = 4
 const MODEL_RUNTIME_MEMORY_GIB = 2.5
-const GPU_RUNTIME_MEMORY_GIB = 0.75
 const SCORE_WEIGHTS = { ram: 0.5, gpu: 0.35, cpu: 0.15, cpuOnlyRam: 0.7, cpuOnlyCpu: 0.3 }
 const SUITABILITY_SCORE = { ideal: 80, borderline: 70 }
 const CPU_REFERENCE_CLOCK_MHZ = 3500
@@ -14,10 +13,7 @@ export function getModelFits(hardware) {
   const threads = Number(hardware.cpu_threads)
   const cores = Number(hardware.cpu_cores)
   const maxClockMHz = Number(hardware.cpu_max_clock_mhz)
-  const acceleratedGPUs = hardware.accelerated_gpus ?? []
-  const gpuMemory = Math.max(0, ...acceleratedGPUs
-    .map(gpu => Number(gpu?.free_vram_gib ?? gpu?.total_vram_gib))
-    .filter(Number.isFinite))
+  const gpu = hardware.accelerated_gpus?.[0]
   const availableRam = Math.max(0, ram - SYSTEM_MEMORY_RESERVE_GIB)
   const cpuKnown = Number.isFinite(threads) && threads > 0
   const physicalCores = Number.isFinite(cores) && cores > 0
@@ -38,15 +34,14 @@ export function getModelFits(hardware) {
     const cpuScore = Math.min(1, cpuSpeedRatio)
     const cpuOnlyScore = (ramScore * SCORE_WEIGHTS.cpuOnlyRam + cpuScore * SCORE_WEIGHTS.cpuOnlyCpu) * 100
 
-    // Keep an OS/app reserve in system RAM. Any model memory beyond VRAM is
-    // treated as CPU-offloaded memory, which can run but is usually slower.
-    const gpuMemoryNeed = workingMemory + GPU_RUNTIME_MEMORY_GIB
-    const gpuOffload = gpuMemory > 0 ? Math.min(1, gpuMemory / gpuMemoryNeed) : 0
-    const hybridMemoryNeed = workingMemory - Math.min(gpuMemory, gpuMemoryNeed)
-    const gpuMemoryMargin = availableRam - Math.max(1.5, hybridMemoryNeed)
-    const gpuRamHeadroom = Math.max(0, gpuMemoryMargin) / ram
+    // Only the layers assigned to dedicated VRAM reduce system memory pressure.
+    const plan = gpu?.offload?.[model.value]
+    const gpuOffload = !gpu?.shared && plan?.total_layers > 0 && plan.layers > 0
+      ? Math.min(1, plan.layers / plan.total_layers) : 0
+    const ramNeeded = Math.max(1.5, workingMemory * (1 - gpuOffload))
+    const gpuRamHeadroom = Math.max(0, availableRam - ramNeeded) / ram
     const gpuRamScore = Math.min(1, gpuRamHeadroom / 0.25)
-    const gpuScore = gpuMemory > 0 && gpuMemoryMargin >= 0
+    const gpuScore = gpuOffload > 0 && availableRam >= ramNeeded
       ? (gpuRamScore * SCORE_WEIGHTS.ram + gpuOffload * SCORE_WEIGHTS.gpu + cpuScore * SCORE_WEIGHTS.cpu) * 100
       : 0
     const score = Math.max(cpuMemoryMargin >= 0 ? cpuOnlyScore : 0, gpuScore)
@@ -59,13 +54,14 @@ export function getModelFits(hardware) {
       fit,
       coverage,
       cpu: !cpuKnown ? 'unknown' : cpuSpeedRatio >= 1 ? 'enough' : cpuSpeedRatio >= 0.6 ? 'tight' : 'low',
-      gpu: gpuMemory >= gpuMemoryNeed + 1 ? 'enough'
-        : gpuOffload >= 0.7 ? 'tight'
-        : gpuMemory > 0 ? 'low'
-        : acceleratedGPUs.length > 0 ? 'shared'
-        : hardware.accelerated_gpus == null ? 'unverified' : 'noAcceleration',
-      ram: availableRam >= workingMemory + 2 ? 'enough'
-        : availableRam >= workingMemory ? 'tight' : 'low',
+      gpu: hardware.accelerated_gpus == null ? 'unverified'
+        : !gpu ? 'noAcceleration'
+        : !plan ? 'unverified'
+        : gpu.shared ? (plan.layers > 0 ? 'shared' : 'noAcceleration')
+        : gpuOffload === 1 ? 'enough'
+        : gpuOffload > 0 ? 'partial' : 'low',
+      ram: availableRam >= ramNeeded + 2 ? 'enough'
+        : availableRam >= ramNeeded ? 'tight' : 'low',
     }
   })
 }
