@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
 from python.ocr_service.windows_glyphs import missed_edge
-from python.ocr_service.windows_labels import _select_text, verify_label
+from python.ocr_service.windows_labels import _select_outline, _select_text, verify_label
 from python.ocr_service.windows_text import merge_readings
 from python.tests.ocr_images import EXPECTED, FIXTURES
 
@@ -27,6 +27,11 @@ def label(text):
 
 
 class LabelRankingTests(unittest.TestCase):
+    def test_slightly_closer_outline_cannot_override_a_supported_reading(self):
+        scores = {"Note": 0.11, "Nole": 0.10}
+        costs = {"Note": 60, "Nole": 91}
+        self.assertEqual(_select_outline(scores, costs, "Note", ["Note", ""], "Note"), "Note")
+
     def test_unconfirmed_lookalike_does_not_veto_a_numeric_reading(self):
         scores = {"1234": 0.41, "12/34": 0.07, "12/З4": 0.069}
         self.assertEqual(_select_text(scores, "1234", ["1234", "12"], {"12/34"}), "12/34")
@@ -118,6 +123,8 @@ class GlyphTests(unittest.TestCase):
             ("G5", "arial", ""), ("V6", "segoeui", ""), ("Юля", "arialbd", ""),
             ("39%", "georgia", "390/0"), ("Лиза", "segoeui", "лиза"),
             ("Маша", "arial", "Mama"), ("07", "arial", "07"), ("88", "arial", "88"),
+            ("Вы", "segoeui", ""), ("Рыба", "arial", ""), ("Henry", "segoeui", ""),
+            ("12:34", "segoeui", "12.34"), ("09:06", "georgia", "09.06"),
         ]
         for expected, face, reading in cases:
             font = ImageFont.truetype(face + ".ttf", 78)
@@ -129,6 +136,19 @@ class GlyphTests(unittest.TestCase):
                     rows = [[word(reading)]] if reading else []
                     lines = [reading] if reading else []
                     self.assertEqual(verify_label(image, lines, rows, rows), expected)
+
+    def test_antialiased_bridges_do_not_turn_a_word_into_one_glyph(self):
+        font = ImageFont.truetype("arial.ttf", 30)
+        for text in ("Run", "Бег"):
+            with self.subTest(text=text):
+                image = Image.new("L", (170, 62))
+                ImageDraw.Draw(image).text((15, 5), text, font=font, fill=255)
+                left, _, right, _ = image.getbbox()
+                columns = image.point(lambda value: 255 if value >= 128 else 0).getprojection()[0]
+                for x in range(left, right):
+                    if not columns[x]:
+                        image.putpixel((x, 25), 208)
+                self.assertEqual(verify_label(image, [], [], []), text)
 
     def test_isolated_label_can_recover_when_both_engines_miss(self):
         for text in ("D7", "Q8", "Имя", "Нет", "9/12"):

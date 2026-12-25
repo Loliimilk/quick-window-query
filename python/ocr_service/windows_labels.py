@@ -18,6 +18,9 @@ _FACES = ("segoeui", "arial", "arialbd", "calibri", "tahoma", "verdana", "times"
 _THRESHOLDS = tuple([0] * n + [255] * (256 - n) for n in (64, 128, 192))
 _SIGNATURE_BITS = 16 * 16 * len(_THRESHOLDS)
 _NEAR_MATCH = 0.03
+_CORE = [0] * 224 + [255] * 32
+_MAX_OUTLINE_WORDS = 12
+_LINEAR = [round(v * v / 255) for v in range(256)]
 
 
 def _signature(glyph):
@@ -105,6 +108,10 @@ def _distance(ink, small, font, text):
     return best
 
 
+def _with_spaces(text, gaps):
+    return "".join((" " if i in gaps else "") + char for i, char in enumerate(text))
+
+
 def _candidates(samples, original, readings, gaps):
     # Shortlist plausible silhouettes, then check spacing on the full line.
     guesses = sorted(_proposals(samples), key=lambda p: p[0])
@@ -128,8 +135,7 @@ def _candidates(samples, original, readings, gaps):
         if not original and text.islower():
             texts[text.capitalize()] = None
         if gaps:
-            spaced = "".join((" " if i in gaps else "") + char for i, char in enumerate(text))
-            texts[spaced] = None
+            texts[_with_spaces(text, gaps)] = None
     # The normalized glyphs lose case information. Compare case on the full line.
     close = min(0.15 * _SIGNATURE_BITS, guesses[0][0] * 1.2)
     leaders = {s.casefold() for cost, s, _ in guesses if cost <= close}
@@ -140,7 +146,7 @@ def _is_code(text):
     return text.isascii() and text.isalnum() and not text.isalpha() and not text.isdigit()
 
 
-def _choose(ink, samples, original, readings, gaps):
+def _choose(ink, samples, original, readings, gaps, light_text):
     faces, texts, leaders = _candidates(samples, original, readings, gaps)
     # Downsample before differencing so that subpixel shifts in antialiased
     # screen text don't carry the same weight as a missing stroke.
@@ -153,7 +159,12 @@ def _choose(ink, samples, original, readings, gaps):
                 return original
         if min(scores.values(), default=1) == 0:
             break
-    return _select_text(scores, original, readings, leaders)
+    selected = _select_text(scores, original, readings, leaders)
+    if selected:
+        corroborated = selected in readings and leaders == {selected.replace(" ", "").casefold()}
+        if scores[selected] <= _NEAR_MATCH or corroborated:
+            return selected
+    return _verify_outlines(ink, light_text, original, readings, selected)
 
 
 def _select_text(scores, original, readings, leaders):
@@ -229,6 +240,126 @@ def _letter_spans(mask, ink):
         yield left, end
 
 
+def _stem_joins(spans, height):
+    # A detached stem can belong to its neighbor. Try at most two
+    # individual joins rather than all combinations of gaps.
+    if len(spans) < 3:
+        return
+    joins = 0
+    for i, ((left, end), (start, right)) in enumerate(zip(spans, spans[1:])):
+        narrow = min(end - left, right - start)
+        if right - left <= height and max(start - end, narrow) <= height / 4:
+            yield spans[:i] + [(left, right)] + spans[i + 2:]
+            joins += 1
+            if joins == 2:
+                return
+
+
+def _segmentations(ink):
+    # Faint antialiased bridges can remain even at 75% coverage. Compare
+    # several cuts, keeping original grayscale pixels for each signature.
+    seen = set()
+    for threshold in (*_THRESHOLDS[1:], _CORE):
+        mask = ink.point(threshold)
+        spans = list(_spans(mask))
+        if not 2 <= len(spans) <= 10:
+            continue
+        for parts in (spans, *_stem_joins(spans, ink.height)):
+            boxes = []
+            for left, right in parts:
+                _, top, _, bottom = mask.crop((left, 0, right, mask.height)).getbbox()
+                boxes.append((left, top, right, bottom))
+            key = tuple(boxes)
+            if key in seen:
+                continue
+            seen.add(key)
+            gaps = {i for i in range(1, len(parts)) if parts[i][0] - parts[i - 1][1] > ink.height / 3}
+            yield [_signature(ink.crop(box)) for box in boxes], gaps
+
+
+def _outline_candidates(ink, readings):
+    guesses = {}
+    for samples, gaps in _segmentations(ink):
+        for cost, text, font in _proposals(samples):
+            if cost > 0.16 * _SIGNATURE_BITS:
+                continue
+            for word in (text, _with_spaces(text, gaps)) if gaps else (text,):
+                key = (word, font)
+                guesses[key] = min(cost, guesses.get(key, float("inf")))
+
+    # Keep rerendering bounded even when several splits are plausible.
+    ranked = sorted(guesses, key=guesses.get)
+    faces = list(dict.fromkeys(font for _, font in ranked))
+    costs, fonts = {}, {}
+    for text, font in ranked:
+        for word in (text, text.capitalize()):
+            if word not in costs and len(costs) >= _MAX_OUTLINE_WORDS:
+                continue
+            costs.setdefault(word, guesses[text, font])
+            choices = fonts.setdefault(word, set())
+            if len(choices) < 2:
+                choices.add(font)
+    for word in readings:
+        if word and len(word) <= 16:
+            fonts.setdefault(word, set()).update(faces[:4])
+    for choices in fonts.values():
+        choices.update(faces[:2])
+    return costs, fonts
+
+
+def _outline_distance(sample, font, text):
+    # Supersample type outlines to reduce the effect of hinting differences
+    # between the desktop renderer and the system font loaded by Pillow.
+    template = _render_ink(text, _sized(font, font.size * 2))
+    if not (box := template.point(_THRESHOLDS[1]).getbbox()):
+        return 1.0
+    template = template.crop(box)
+    aspect = abs(template.width / template.height - sample.width / sample.height)
+    if aspect > 0.6:
+        return 1.0
+    diff = ImageChops.difference(sample, template.resize(sample.size, Image.Resampling.BILINEAR))
+    mean = sum(i * n for i, n in enumerate(diff.histogram())) / (sample.width * sample.height)
+    peak = diff.resize((max(1, sample.width // 5), 3), Image.Resampling.BOX).getextrema()[1]
+    return (mean + 0.25 * peak) / 255 + 0.15 * aspect
+
+
+def _verify_outlines(ink, light_text, original, readings, selected):
+    costs, fonts = _outline_candidates(ink, (selected, original, *readings))
+    if not costs:
+        return selected
+    # Light text on dark backgrounds has brighter edges after gamma correction.
+    if light_text:
+        ink = ink.point(_LINEAR)
+        if not (box := ink.point(_THRESHOLDS[1]).getbbox()):
+            return selected
+        ink = ink.crop(box)
+    sample = ink.resize((max(2, round(16 * ink.width / ink.height)), 16), Image.Resampling.BILINEAR)
+    scores = {word: min(_outline_distance(sample, font, word) for font in choices)
+              for word, choices in fonts.items()}
+    return _select_outline(scores, costs, original, readings, selected)
+
+
+def _select_outline(scores, costs, original, readings, selected):
+    current = selected or original
+    best = min(scores, key=lambda s: (scores[s], s != current, not s.isascii()))
+    if best not in costs or scores[best] > 0.18 or not any(c.isalnum() for c in best):
+        return selected
+    if best == current:
+        return best
+    if _is_code(current) and not best.isascii():
+        return selected
+    # Keep a supported reading unless the new rendering clearly improves
+    # the whole line or also improves individual glyphs.
+    advantage = scores.get(current, 1) - scores[best]
+    native = {s.casefold() for s in readings}
+    if current in costs and current.casefold() in native:
+        if advantage < 0.01 or (costs[current] <= costs[best] and scores[best] > 0.7 * scores[current]):
+            return selected
+    if best.casefold() not in native and scores[best] > 0.12 and advantage < _NEAR_MATCH:
+        return selected
+    return best
+
+
 def verify_label(image, lines, en, ru):
     if max(image.size) > 256 or len(lines) > 1 or (lines and len(lines[0]) > 16):
         return None
@@ -244,7 +375,7 @@ def verify_label(image, lines, en, ru):
     mask = mask.crop(box)
     ink = ink.crop(box)
     spans = list(_letter_spans(mask, ink))
-    if not 2 <= len(spans) <= 10 or not 10 <= mask.height <= 96:
+    if len(spans) > 10 or not 10 <= mask.height <= 96:
         return None
     samples = []
     has_detail = False
@@ -261,4 +392,8 @@ def verify_label(image, lines, en, ru):
         return None
     original = lines[0] if lines else ""
     readings = [" ".join(w["text"] for row in rows for w in row) for rows in (en, ru)]
-    return _choose(ink, samples, original, readings, gaps)
+    gray = image.convert("L")
+    light_text = gray.getpixel((0, 0)) < sum(gray.getextrema()) / 2
+    if len(spans) < 2:
+        return _verify_outlines(ink, light_text, original, readings, None)
+    return _choose(ink, samples, original, readings, gaps, light_text)
