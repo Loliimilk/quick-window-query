@@ -153,6 +153,10 @@ def _choose(ink, samples, original, readings, gaps):
                 return original
         if min(scores.values(), default=1) == 0:
             break
+    return _select_text(scores, original, readings, leaders)
+
+
+def _select_text(scores, original, readings, leaders):
     if not scores:
         return None
 
@@ -169,25 +173,37 @@ def _choose(ink, samples, original, readings, gaps):
     if scores[best] <= _NEAR_MATCH:
         return best
 
+    # A weaker match needs either a matching glyph sequence or a close
+    # whole-line match to one of the engines. Apply this to competitors too.
+    native = {s.casefold() for s in readings}
+    shape_matches = {s for s in scores if s.replace(" ", "").casefold() in leaders}
+    limit = min(0.18, scores[best] + _NEAR_MATCH)
+    plausible = {
+        s: score for s, score in scores.items()
+        if score <= limit and any(c.isalnum() for c in s)
+        and (s in shape_matches or (s.casefold() in native and score <= 0.12))
+    }
+    if not plausible:
+        return None
+    best = min(plausible, key=rank)
+
     # Small differences in spacing aren't reliable script evidence.
     if not agreed and not best.isascii():
-        codes = [s for s in scores if _is_code(s) and s.casefold() in leaders
-                 and scores[s] <= min(0.18, scores[best] + _NEAR_MATCH)]
+        codes = [s for s in plausible if _is_code(s) and s in shape_matches]
         best = min(codes, key=rank, default=best)
 
-    # For weaker matches require corroboration from glyphs or an OCR engine.
-    supported = any(best.casefold() == s.casefold() for s in readings)
-    if best.replace(" ", "").casefold() not in leaders and not (supported and scores[best] <= 0.12):
-        return None
+    supported = best.casefold() in native
     if original and not supported and (agreed or best.isalpha()) and scores[best] > 0.12:
         return None
 
-    for other, score in scores.items():
+    # Require both sources of evidence to overturn a close native reading.
+    if best != original and scores.get(original, 1) <= scores[best] + _NEAR_MATCH:
+        if not supported or best not in shape_matches:
+            return None
+    for other, score in plausible.items():
         if other == best:
             continue
-        if not supported and other == original and score <= scores[best] + _NEAR_MATCH:
-            return None
-        if _is_code(best) and not agreed and not other.isascii() and abs(score - scores[best]) <= _NEAR_MATCH:
+        if _is_code(best) and not agreed and not other.isascii():
             continue
         if (score != scores[best] or other == original) and scores[best] >= 0.9 * score:
             return None

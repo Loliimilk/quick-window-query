@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
 from python.ocr_service.windows_glyphs import missed_edge
-from python.ocr_service.windows_labels import verify_label
+from python.ocr_service.windows_labels import _select_text, verify_label
 from python.ocr_service.windows_text import merge_readings
 from python.tests.ocr_images import EXPECTED, FIXTURES
 
@@ -24,6 +24,19 @@ def label(text):
     buffer = io.BytesIO()
     image.save(buffer, "PNG")
     return prepare_windows_frame(buffer.getvalue())
+
+
+class LabelRankingTests(unittest.TestCase):
+    def test_unconfirmed_lookalike_does_not_veto_a_numeric_reading(self):
+        scores = {"1234": 0.41, "12/34": 0.07, "12/З4": 0.069}
+        self.assertEqual(_select_text(scores, "1234", ["1234", "12"], {"12/34"}), "12/34")
+
+    def test_close_replacement_requires_both_shape_and_ocr_support(self):
+        scores = {"3 дня": 0.08, "З дня": 0.065}
+        self.assertIsNone(_select_text(scores, "3 дня", ["3 dna", "З дня"], {"3дня"}))
+        # When both the engine and glyphs favor the replacement, accept it.
+        scores = {"3 дня": 0.065, "З дня": 0.08}
+        self.assertEqual(_select_text(scores, "З дня", ["3 дня", "З дня"], {"3дня"}), "3 дня")
 
 
 class ReadingTests(unittest.TestCase):
