@@ -9,7 +9,8 @@ from PIL import Image, ImageDraw, ImageFont
 from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
 from python.ocr_service.windows_glyphs import missed_edge
 from python.ocr_service.windows_labels import (
-    _letter_boxes, _segmentations, _select_outline, _select_text, verify_label,
+    _alternative_boxes, _letter_boxes, _resolve_code, _segmentations, _select_outline, _select_text,
+    verify_label,
 )
 from python.ocr_service.windows_text import merge_readings
 from python.tests.ocr_images import EXPECTED, FIXTURES
@@ -29,6 +30,22 @@ def label(text):
 
 
 class LabelRankingTests(unittest.TestCase):
+    def test_native_word_does_not_gain_an_unsupported_digit(self):
+        scores = {"Зима": 0.13, "3има": 0.08}
+        costs = {"Зима": 74, "3има": 95}
+        self.assertEqual(_select_outline(scores, costs, "Зима", ["3nma", "Зима"], "Зима"), "Зима")
+
+    def test_faint_diagonal_connects_pieces_of_a_single_glyph(self):
+        ink = Image.new("L", (24, 16))
+        draw = ImageDraw.Draw(ink)
+        draw.rectangle((0, 0, 3, 10), fill=255)
+        draw.rectangle((9, 0, 12, 10), fill=255)
+        draw.rectangle((3, 10, 9, 12), fill=90)
+        draw.rectangle((14, 0, 23, 12), fill=255)
+        primary = list(_letter_boxes(ink.point(lambda v: 255 if v >= 128 else 0), ink))
+        self.assertEqual(len(primary), 3)
+        self.assertIn([(0, 0, 13, 13), (14, 0, 24, 13)], list(_alternative_boxes(ink, primary)))
+
     def test_missing_native_reading_does_not_protect_an_earlier_guess(self):
         scores = {"8.2": 0.14, "B.2": 0.16}
         costs = {"8.2": 70, "B.2": 73}
@@ -149,6 +166,13 @@ class LabelTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows system fonts")
 class GlyphTests(unittest.TestCase):
+    def test_isolated_code_requires_visually_equivalent_readings(self):
+        self.assertEqual(_resolve_code("К91", ["K91", "К91"]), "K91")
+        self.assertEqual(_resolve_code("К91", ["К91", "К91"]), "К91")
+        self.assertEqual(_resolve_code("К91", ["K97", "К91"]), "К91")
+        self.assertEqual(_resolve_code("Ж91", ["X91", "Ж91"]), "Ж91")
+        self.assertEqual(_resolve_code("К91", ["K91", ""]), "К91")
+
     def test_antialiased_labels_on_both_backgrounds(self):
         # Render independently of the verifier's native-size font masks.
         cases = [
@@ -159,6 +183,8 @@ class GlyphTests(unittest.TestCase):
             ("12:34", "segoeui", "12.34"), ("09:06", "georgia", "09.06"),
             ("P20", "georgiab", ""), ("89%", "trebucbd", ""), ("Quiz", "calibrib", ""),
             ("Пуск", "calibrib", ""),
+            ("R27", "ariali", ""), ("45%", "georgiai", ""), ("Go Go", "ariali", ""),
+            ("Лиса", "calibrii", ""), ("D6", "cambriai", ""),
         ]
         for expected, face, reading in cases:
             font = ImageFont.truetype(face + ".ttf", 78)
