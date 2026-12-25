@@ -3,7 +3,7 @@
 import string
 from functools import lru_cache
 
-from PIL import Image, ImageChops, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 if __package__:
     from .windows_glyphs import _contrast, _render_ink, _spans
@@ -12,9 +12,13 @@ else:
 
 
 _CYRILLIC = "".join(map(chr, range(ord("А"), ord("я") + 1))) + "Ёё"
-_COMMON = string.digits + "%/.,:!?+-"
-_FACES = ("segoeui", "arial", "arialbd", "calibri", "tahoma", "verdana", "times", "consola",
-          "georgia", "trebuc", "segoeuib", "verdanab")
+_PUNCTUATION = "%/.,:!?+-"
+_FACES = (
+    "segoeui", "segoeuib", "arial", "arialbd", "calibri", "calibrib",
+    "tahoma", "tahomabd", "verdana", "verdanab", "times", "timesbd",
+    "consola", "consolab", "georgia", "georgiab", "trebuc", "trebucbd",
+)
+_MAX_GLYPHS = 10
 _THRESHOLDS = tuple([0] * n + [255] * (256 - n) for n in (64, 128, 192))
 _SIGNATURE_BITS = 16 * 16 * len(_THRESHOLDS)
 _NEAR_MATCH = 0.03
@@ -47,10 +51,9 @@ def label_fonts():
     for face in _FACES:
         try:
             font = ImageFont.truetype(face + ".ttf", 40)
-            common = _templates(font, _COMMON)
-            # Also compare a numeric reading without competing lookalike letters.
-            alphabets = [_templates(font, chars) + common for chars in (string.ascii_letters, _CYRILLIC)]
-            alphabets.append(common)
+            punctuation = _templates(font, _PUNCTUATION)
+            alphabets = [_templates(font, chars) + punctuation
+                         for chars in (string.ascii_letters, _CYRILLIC, string.digits)]
             faces.append((font, font.getmask("H").size[1], alphabets))
         except (OSError, ValueError):
             continue
@@ -69,11 +72,24 @@ def _closest(sample, height, cap, alphabet):
     return cost, match
 
 
+def _readings(samples, height, cap, alphabets):
+    latin, cyrillic, digits = alphabets
+    numbers = [_closest(sample, height, cap, digits) for sample in samples]
+    for alphabet in (latin, cyrillic):
+        letters = [_closest(sample, height, cap, alphabet) for sample in samples]
+        mixed = [a if a[0] <= b[0] else b for a, b in zip(letters, numbers)]
+        yield mixed
+        # A letter and a digit can look alike in isolation. Keep the
+        # alphabetic alternative so the whole line can settle the choice.
+        if letters != mixed and mixed != numbers:
+            yield letters
+    yield numbers
+
+
 def _proposals(samples):
     height = max(h for _, _, h in samples)
     for font, cap, alphabets in label_fonts():
-        for alphabet in alphabets:
-            best = [_closest(sample, height, cap, alphabet) for sample in samples]
+        for best in _readings(samples, height, cap, alphabets):
             yield sum(d for d, _ in best) / len(best), "".join(c for _, c in best), font
 
 
@@ -221,23 +237,54 @@ def _select_text(scores, original, readings, leaders):
     return best
 
 
-def _letter_spans(mask, ink):
-    # A thin antialiased edge can bridge otherwise separate letters. Use
-    # opaque cores for separation only, retaining the edges when matching.
+def _component_boxes(mask):
+    # Kerning can put one letter under a neighbor's overhang. Split the
+    # ink by connectivity, keeping dots and accents with their stems.
+    boxes = []
+    while bounds := mask.getbbox():
+        if len(boxes) >= 2 * _MAX_GLYPHS:
+            return []
+        left, top, right, _ = bounds
+        row = mask.crop((left, top, right, top + 1))
+        remaining = mask.copy()
+        ImageDraw.floodfill(remaining, (left + row.getbbox()[0], top), 0)
+        boxes.append(ImageChops.difference(mask, remaining).getbbox())
+        mask = remaining
+
+    # Allow slight horizontal overlap from kerning. Large overlaps
+    # indicate pieces of one character, such as a percent sign.
+    merged = []
+    for left, top, right, bottom in sorted(boxes):
+        if merged:
+            x, y, end, base = merged[-1]
+            if end - left >= min(end - x, right - left) / 4:
+                merged[-1] = x, min(y, top), max(end, right), max(base, bottom)
+                continue
+        merged.append((left, top, right, bottom))
+    return merged
+
+
+def _letter_boxes(mask, ink):
     cores = ink.point(_THRESHOLDS[2])
     for start, end in _spans(mask):
-        # Thin strokes inside a single letter can also disappear at high
-        # contrast. Only consider splitting unusually wide silhouettes.
-        if end - start <= mask.height:
-            yield start, end
-            continue
-        parts = list(_spans(cores.crop((start, 0, end, mask.height))))
-        left = start
-        for (_, right), (next_left, _) in zip(parts, parts[1:]):
-            middle = start + (right + next_left) // 2
-            yield left, middle
-            left = middle
-        yield left, end
+        # Only explore alternate cuts for unusually wide silhouettes.
+        cuts = [start]
+        if end - start > mask.height:
+            region = (start, 0, end, mask.height)
+            boxes = _component_boxes(mask.crop(region))
+            if len(boxes) > 1:
+                for x, y, right, bottom in boxes:
+                    yield start + x, y, start + right, bottom
+                continue
+            # Antialiased edges can bridge adjacent letters. Cut between
+            # their opaque cores but retain the edges for matching.
+            parts = list(_spans(cores.crop(region)))
+            for (_, right), (next_left, _) in zip(parts, parts[1:]):
+                cuts.append(start + (right + next_left) // 2)
+        cuts.append(end)
+        for left, right in zip(cuts, cuts[1:]):
+            _, top, _, bottom = mask.crop((left, 0, right, mask.height)).getbbox()
+            yield left, top, right, bottom
 
 
 def _stem_joins(spans, height):
@@ -255,6 +302,11 @@ def _stem_joins(spans, height):
                 return
 
 
+def _samples(ink, boxes):
+    gaps = {i for i in range(1, len(boxes)) if boxes[i][0] - boxes[i - 1][2] > ink.height / 3}
+    return [_signature(ink.crop(box)) for box in boxes], gaps
+
+
 def _segmentations(ink):
     # Faint antialiased bridges can remain even at 75% coverage. Compare
     # several cuts, keeping original grayscale pixels for each signature.
@@ -262,7 +314,14 @@ def _segmentations(ink):
     for threshold in (*_THRESHOLDS[1:], _CORE):
         mask = ink.point(threshold)
         spans = list(_spans(mask))
-        if not 2 <= len(spans) <= 10:
+        # A projection alone loses letters under an overhang. Include
+        # the primary component split when comparing full outlines.
+        if threshold is _THRESHOLDS[1] and any(end - start > ink.height for start, end in spans):
+            primary = tuple(_letter_boxes(mask, ink))
+            if 2 <= len(primary) <= _MAX_GLYPHS:
+                seen.add(primary)
+                yield _samples(ink, primary)
+        if not 2 <= len(spans) <= _MAX_GLYPHS:
             continue
         for parts in (spans, *_stem_joins(spans, ink.height)):
             boxes = []
@@ -273,8 +332,7 @@ def _segmentations(ink):
             if key in seen:
                 continue
             seen.add(key)
-            gaps = {i for i in range(1, len(parts)) if parts[i][0] - parts[i - 1][1] > ink.height / 3}
-            yield [_signature(ink.crop(box)) for box in boxes], gaps
+            yield _samples(ink, boxes)
 
 
 def _outline_candidates(ink, readings):
@@ -302,8 +360,11 @@ def _outline_candidates(ink, readings):
     for word in readings:
         if word and len(word) <= 16:
             fonts.setdefault(word, set()).update(faces[:4])
+    # A single glyph can favor a heavier weight than the complete line.
+    families = {face.getname()[0] for face in faces[:2]}
+    variants = [font for font in faces if font.getname()[0] in families]
     for choices in fonts.values():
-        choices.update(faces[:2])
+        choices.update(variants)
     return costs, fonts
 
 
@@ -344,6 +405,13 @@ def _select_outline(scores, costs, original, readings, selected):
     best = min(scores, key=lambda s: (scores[s], s != current, not s.isascii()))
     if best not in costs or scores[best] > 0.18 or not any(c.isalnum() for c in best):
         return selected
+    if not original:
+        # A template guess has no native support. Break whole-line
+        # ties within one gray level using individual glyphs.
+        tied = [s for s in costs if len(s) == len(best)
+                and scores[s] <= min(0.18, scores[best] + 1 / 255)
+                and any(c.isalnum() for c in s)]
+        best = min(tied, key=lambda s: (costs[s], scores[s], not s.isascii()))
     if best == current:
         return best
     if _is_code(current) and not best.isascii():
@@ -355,8 +423,9 @@ def _select_outline(scores, costs, original, readings, selected):
     if current in costs and current.casefold() in native:
         if advantage < 0.01 or (costs[current] <= costs[best] and scores[best] > 0.7 * scores[current]):
             return selected
-    if best.casefold() not in native and scores[best] > 0.12 and advantage < _NEAR_MATCH:
-        return selected
+    if original and best.casefold() not in native and scores[best] > 0.12:
+        if readings[0] == readings[1] == original or advantage < _NEAR_MATCH:
+            return selected
     return best
 
 
@@ -374,19 +443,12 @@ def verify_label(image, lines, en, ru):
         return None
     mask = mask.crop(box)
     ink = ink.crop(box)
-    spans = list(_letter_spans(mask, ink))
-    if len(spans) > 10 or not 10 <= mask.height <= 96:
+    if not 10 <= mask.height <= 96:
         return None
-    samples = []
-    has_detail = False
-    gaps = set()
-    for i, (start, end) in enumerate(spans):
-        if i and start - spans[i - 1][1] > mask.height / 3:
-            gaps.add(i)
-        glyph = mask.crop((start, 0, end, mask.height))
-        _, top, _, bottom = glyph.getbbox()
-        has_detail |= glyph.crop((0, top, glyph.width, bottom)).getextrema()[0] == 0
-        samples.append(_signature(ink.crop((start, top, end, bottom))))
+    boxes = list(_letter_boxes(mask, ink))
+    if len(boxes) > _MAX_GLYPHS:
+        return None
+    has_detail = any(mask.crop(box).getextrema()[0] == 0 for box in boxes)
     # Solid bars (for example a pause icon) provide no letter-shape evidence.
     if not lines and not has_detail:
         return None
@@ -394,6 +456,7 @@ def verify_label(image, lines, en, ru):
     readings = [" ".join(w["text"] for row in rows for w in row) for rows in (en, ru)]
     gray = image.convert("L")
     light_text = gray.getpixel((0, 0)) < sum(gray.getextrema()) / 2
-    if len(spans) < 2:
+    if len(boxes) < 2:
         return _verify_outlines(ink, light_text, original, readings, None)
+    samples, gaps = _samples(ink, boxes)
     return _choose(ink, samples, original, readings, gaps, light_text)

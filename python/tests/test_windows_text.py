@@ -8,7 +8,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
 from python.ocr_service.windows_glyphs import missed_edge
-from python.ocr_service.windows_labels import _select_outline, _select_text, verify_label
+from python.ocr_service.windows_labels import (
+    _letter_boxes, _segmentations, _select_outline, _select_text, verify_label,
+)
 from python.ocr_service.windows_text import merge_readings
 from python.tests.ocr_images import EXPECTED, FIXTURES
 
@@ -27,6 +29,36 @@ def label(text):
 
 
 class LabelRankingTests(unittest.TestCase):
+    def test_missing_native_reading_does_not_protect_an_earlier_guess(self):
+        scores = {"8.2": 0.14, "B.2": 0.16}
+        costs = {"8.2": 70, "B.2": 73}
+        self.assertEqual(_select_outline(scores, costs, "", ["", ""], "B.2"), "8.2")
+
+    def test_nearly_identical_outlines_use_glyph_evidence_when_ocr_is_empty(self):
+        scores = {"Rill": 0.131, "Rlll": 0.130}
+        costs = {"Rill": 56, "Rlll": 87}
+        for guess in (None, "Rill", "Rlll"):
+            self.assertEqual(_select_outline(scores, costs, "", ["", ""], guess), "Rill")
+
+    def test_weak_outline_cannot_replace_both_engines_agreeing(self):
+        scores = {"Pilot": 0.17, "PiIot": 0.13}
+        costs = {"Pilot": 65, "PiIot": 50}
+        self.assertIsNone(_select_outline(scores, costs, "Pilot", ["Pilot", "Pilot"], None))
+
+    def test_visual_tie_preserves_code_alphabet_when_ocr_is_empty(self):
+        scores = {"K2": 0.101, "К2": 0.099}
+        costs = {"K2": 61, "К2": 61}
+        self.assertEqual(_select_outline(scores, costs, "", ["", ""], "K2"), "K2")
+
+    def test_overhanging_letters_can_share_columns_without_sharing_ink(self):
+        mask = Image.new("L", (22, 16))
+        draw = ImageDraw.Draw(mask)
+        draw.rectangle((0, 0, 12, 1), fill=255)
+        draw.rectangle((5, 0, 7, 15), fill=255)
+        draw.ellipse((11, 5, 21, 15), outline=255, width=2)
+        self.assertEqual(list(_letter_boxes(mask, mask)), [(0, 0, 13, 16), (11, 5, 22, 16)])
+        self.assertTrue(any(len(samples) == 2 for samples, _ in _segmentations(mask)))
+
     def test_slightly_closer_outline_cannot_override_a_supported_reading(self):
         scores = {"Note": 0.11, "Nole": 0.10}
         costs = {"Note": 60, "Nole": 91}
@@ -125,6 +157,8 @@ class GlyphTests(unittest.TestCase):
             ("Маша", "arial", "Mama"), ("07", "arial", "07"), ("88", "arial", "88"),
             ("Вы", "segoeui", ""), ("Рыба", "arial", ""), ("Henry", "segoeui", ""),
             ("12:34", "segoeui", "12.34"), ("09:06", "georgia", "09.06"),
+            ("P20", "georgiab", ""), ("89%", "trebucbd", ""), ("Quiz", "calibrib", ""),
+            ("Пуск", "calibrib", ""),
         ]
         for expected, face, reading in cases:
             font = ImageFont.truetype(face + ".ttf", 78)
