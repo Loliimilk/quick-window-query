@@ -6,24 +6,35 @@ from functools import lru_cache
 from PIL import Image, ImageChops, ImageFont
 
 if __package__:
-    from .windows_glyphs import _ink, _normalize, _render_mask, _spans
+    from .windows_glyphs import _contrast, _render_ink, _spans
 else:
-    from windows_glyphs import _ink, _normalize, _render_mask, _spans
+    from windows_glyphs import _contrast, _render_ink, _spans
 
 
 _CYRILLIC = "".join(map(chr, range(ord("А"), ord("я") + 1))) + "Ёё"
 _COMMON = string.digits + "%/.,:!?+-"
-_FACES = ("segoeui", "arial", "arialbd", "calibri", "tahoma", "verdana", "times", "consola")
+_FACES = ("segoeui", "arial", "arialbd", "calibri", "tahoma", "verdana", "times", "consola",
+          "georgia", "trebuc", "segoeuib", "verdanab")
+_THRESHOLDS = tuple([0] * n + [255] * (256 - n) for n in (64, 128, 192))
+_SIGNATURE_BITS = 16 * 16 * len(_THRESHOLDS)
+_NEAR_MATCH = 0.03
 
 
-def _signature(image):
-    bits = _normalize(image).convert("1", dither=Image.Dither.NONE)
-    return int.from_bytes(bits.tobytes(), "big")
+def _signature(glyph):
+    # Three coverage levels retain the softened edges of screen text while
+    # allowing the template search to use fast bit counts.
+    thumb = glyph.resize((16, 16), Image.Resampling.BILINEAR)
+    planes = (thumb.point(table, "1").tobytes() for table in _THRESHOLDS)
+    return int.from_bytes(b"".join(planes), "big"), glyph.width / glyph.height, glyph.height
 
 
 def _templates(font, chars):
-    return [(char, _signature(mask), mask.height) for char in chars
-            if (mask := _render_mask(char, font)).getbbox()]
+    templates = []
+    for char in chars:
+        glyph = _render_ink(char, font)
+        if box := glyph.point(_THRESHOLDS[1]).getbbox():
+            templates.append((char, *_signature(glyph.crop(box))))
+    return templates
 
 
 @lru_cache(maxsize=1)
@@ -34,31 +45,32 @@ def label_fonts():
         try:
             font = ImageFont.truetype(face + ".ttf", 40)
             common = _templates(font, _COMMON)
+            # Also compare a numeric reading without competing lookalike letters.
             alphabets = [_templates(font, chars) + common for chars in (string.ascii_letters, _CYRILLIC)]
+            alphabets.append(common)
             faces.append((font, font.getmask("H").size[1], alphabets))
         except (OSError, ValueError):
             continue
     return faces
 
 
-def _closest(shape, h, height, cap, alphabet):
+def _closest(sample, height, cap, alphabet):
+    shape, aspect, h = sample
     cost, match = float("inf"), ""
-    for char, bits, ref in alphabet:
+    for char, bits, ref_aspect, ref in alphabet:
         diff = (shape ^ bits).bit_count()
         if diff < cost:
-            diff += abs(ref * height - cap * h) * 10 / height
+            diff += abs(ref_aspect - aspect) * 140 + abs(ref / cap - h / height) * 100
             if diff < cost:
                 cost, match = diff, char
     return cost, match
 
 
 def _proposals(samples):
-    # Rank by differing bits in each 32x32 silhouette and by height relative
-    # to the tallest glyph. Keep Latin and Cyrillic hypotheses separate.
-    height = max(h for _, h in samples)
+    height = max(h for _, _, h in samples)
     for font, cap, alphabets in label_fonts():
         for alphabet in alphabets:
-            best = [_closest(shape, h, height, cap, alphabet) for shape, h in samples]
+            best = [_closest(sample, height, cap, alphabet) for sample in samples]
             yield sum(d for d, _ in best) / len(best), "".join(c for _, c in best), font
 
 
@@ -67,27 +79,27 @@ def _sized(font, size):
     return font.font_variant(size=size)
 
 
-def _distance(mask, small, font, text):
+def _distance(ink, small, font, text):
     left, top, right, bottom = font.getbbox(text)
-    size = round(mask.height * font.size / max(1, bottom - top))
-    if not 2 <= size <= 160 or abs((right - left) * size / font.size - mask.width) > mask.height * 0.6:
+    size = round(ink.height * font.size / max(1, bottom - top))
+    if not 2 <= size <= 160 or abs((right - left) * size / font.size - ink.width) > ink.height * 0.6:
         return 1.0
     best = 1.0
     # Account for rounding of the font's pixel height.
     for z in (size, size + 1, size - 1):
-        template = _render_mask(text, _sized(font, z))
-        if not (box := template.getbbox()):
+        template = _render_ink(text, _sized(font, z))
+        if not (box := template.point(_THRESHOLDS[1]).getbbox()):
             continue
         template = template.crop(box)
-        gap = abs(template.width - mask.width) + abs(template.height - mask.height)
-        if gap > max(2, mask.height / 8):
+        gap = abs(template.width - ink.width) + abs(template.height - ink.height)
+        if gap > max(3, ink.height / 5):
             continue
-        thumb = template.resize(small.size, Image.Resampling.BOX)
+        thumb = template.resize(small.size, Image.Resampling.BILINEAR)
         diff = ImageChops.difference(small, thumb)
         # Penalize local differences that the average across a word can hide.
         peak = diff.resize((len(text), 3), Image.Resampling.BOX).getextrema()[1]
         error = diff.resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
-        best = min(best, (error + 0.3 * peak) / 255 + gap / (mask.width + mask.height))
+        best = min(best, (error + 0.3 * peak) / 255 + 0.6 * gap / (ink.width + ink.height))
         if best == 0:
             break
     return best
@@ -95,34 +107,48 @@ def _distance(mask, small, font, text):
 
 def _candidates(samples, original, readings, gaps):
     # Shortlist plausible silhouettes, then check spacing on the full line.
-    guesses = sorted((p for p in _proposals(samples) if p[0] <= 180), key=lambda p: p[0])
+    guesses = sorted(_proposals(samples), key=lambda p: p[0])
+    if not guesses:
+        return [], [], set()
     faces = list(dict.fromkeys(font for _, _, font in guesses))
-    texts = dict.fromkeys([original, original.capitalize(), *readings])
+    texts = dict.fromkeys([original, *readings])
+    for text in (original, *readings):
+        texts[text.capitalize()] = None
     # A recognizer can invent a split between two glyphs. Only remove the
     # gap if the rendered line, including all other spaces, still matches.
     for index, char in enumerate(original):
         if char == " ":
             texts[original[:index] + original[index + 1:]] = None
-    for _, text, _ in guesses:
+    # Bound the more expensive whole-word pass to plausible shapes.
+    cutoff = min(0.18 * _SIGNATURE_BITS, guesses[0][0] + 0.06 * _SIGNATURE_BITS)
+    for score, text, _ in guesses:
+        if score > cutoff:
+            break
         texts[text] = None
         if not original and text.islower():
             texts[text.capitalize()] = None
         if gaps:
             spaced = "".join((" " if i in gaps else "") + char for i, char in enumerate(text))
             texts[spaced] = None
-    leaders = {s for cost, s, _ in guesses if cost == guesses[0][0]}
+    # The normalized glyphs lose case information. Compare case on the full line.
+    close = min(0.15 * _SIGNATURE_BITS, guesses[0][0] * 1.2)
+    leaders = {s.casefold() for cost, s, _ in guesses if cost <= close}
     return faces[:6], [s for s in texts if s and len(s) <= 16], leaders
 
 
-def _choose(mask, samples, original, readings, gaps):
+def _is_code(text):
+    return text.isascii() and text.isalnum() and not text.isalpha() and not text.isdigit()
+
+
+def _choose(ink, samples, original, readings, gaps):
     faces, texts, leaders = _candidates(samples, original, readings, gaps)
     # Downsample before differencing so that subpixel shifts in antialiased
     # screen text don't carry the same weight as a missing stroke.
-    small = mask.resize((max(1, round(10 * mask.width / mask.height)), 10), Image.Resampling.BOX)
+    small = ink.resize((max(1, round(10 * ink.width / ink.height)), 10), Image.Resampling.BILINEAR)
     scores = {}
     for font in faces:
         for text in texts:
-            scores[text] = min(scores.get(text, 1), _distance(mask, small, font, text))
+            scores[text] = min(scores.get(text, 1), _distance(ink, small, font, text))
             if text == original and scores[text] == 0 and not any(c.isdigit() for c in text):
                 return original
         if min(scores.values(), default=1) == 0:
@@ -132,39 +158,76 @@ def _choose(mask, samples, original, readings, gaps):
 
     # Keep a shared reading on a visual tie. For a disputed isolated code
     # prefer ASCII when there is no other evidence of its alphabet.
-    agreed = readings[0] == readings[1] == original
+    agreed = bool(original) and readings[0] == readings[1] == original
 
     def rank(text):
-        code = text.isalnum() and any(c.isdigit() for c in text)
-        prefer_code = not agreed and code and text.isascii()
-        return scores[text], not prefer_code, text != original, not text.isascii()
+        return scores[text], agreed or not _is_code(text), text != original, not text.isascii()
 
     best = min(scores, key=rank)
     if not any(c.isalnum() for c in best) or scores[best] > 0.18:
         return None
-    # A weaker match must win both comparisons. Don't invent a new word
-    # over an existing reading or suppress a retry when alternatives are close.
-    if scores[best] > 0.03:
-        if best not in leaders or (agreed and original):
+    if scores[best] <= _NEAR_MATCH:
+        return best
+
+    # Small differences in spacing aren't reliable script evidence.
+    if not agreed and not best.isascii():
+        codes = [s for s in scores if _is_code(s) and s.casefold() in leaders
+                 and scores[s] <= min(0.18, scores[best] + _NEAR_MATCH)]
+        best = min(codes, key=rank, default=best)
+
+    # For weaker matches require corroboration from glyphs or an OCR engine.
+    supported = any(best.casefold() == s.casefold() for s in readings)
+    if best.replace(" ", "").casefold() not in leaders and not (supported and scores[best] <= 0.12):
+        return None
+    if original and not supported and (agreed or best.isalpha()) and scores[best] > 0.12:
+        return None
+
+    for other, score in scores.items():
+        if other == best:
+            continue
+        if not supported and other == original and score <= scores[best] + _NEAR_MATCH:
             return None
-        if original and best.isalpha() and best not in readings:
-            return None
-        runner_up = min((score for s, score in scores.items()
-                         if s != best and (score != scores[best] or s == original)), default=1)
-        if scores[best] >= 0.75 * runner_up:
+        if _is_code(best) and not agreed and not other.isascii() and abs(score - scores[best]) <= _NEAR_MATCH:
+            continue
+        if (score != scores[best] or other == original) and scores[best] >= 0.9 * score:
             return None
     return best
+
+
+def _letter_spans(mask, ink):
+    # A thin antialiased edge can bridge otherwise separate letters. Use
+    # opaque cores for separation only, retaining the edges when matching.
+    cores = ink.point(_THRESHOLDS[2])
+    for start, end in _spans(mask):
+        # Thin strokes inside a single letter can also disappear at high
+        # contrast. Only consider splitting unusually wide silhouettes.
+        if end - start <= mask.height:
+            yield start, end
+            continue
+        parts = list(_spans(cores.crop((start, 0, end, mask.height))))
+        left = start
+        for (_, right), (next_left, _) in zip(parts, parts[1:]):
+            middle = start + (right + next_left) // 2
+            yield left, middle
+            left = middle
+        yield left, end
 
 
 def verify_label(image, lines, en, ru):
     if max(image.size) > 256 or len(lines) > 1 or (lines and len(lines[0]) > 16):
         return None
-    mask = _ink(image)
+    contrast = _contrast(image)
+    peak = contrast.getextrema()[1]
+    if not peak:
+        return None
+    ink = contrast.point(lambda v: v * 255 / peak)
+    mask = ink.point(_THRESHOLDS[1])
     box = mask.getbbox()
     if not box or min(box[0], box[1], image.width - box[2], image.height - box[3]) <= 0:
         return None
     mask = mask.crop(box)
-    spans = list(_spans(mask))
+    ink = ink.crop(box)
+    spans = list(_letter_spans(mask, ink))
     if not 2 <= len(spans) <= 10 or not 10 <= mask.height <= 96:
         return None
     samples = []
@@ -176,10 +239,10 @@ def verify_label(image, lines, en, ru):
         glyph = mask.crop((start, 0, end, mask.height))
         _, top, _, bottom = glyph.getbbox()
         has_detail |= glyph.crop((0, top, glyph.width, bottom)).getextrema()[0] == 0
-        samples.append((_signature(glyph), bottom - top))
+        samples.append(_signature(ink.crop((start, top, end, bottom))))
     # Solid bars (for example a pause icon) provide no letter-shape evidence.
     if not lines and not has_detail:
         return None
     original = lines[0] if lines else ""
     readings = [" ".join(w["text"] for row in rows for w in row) for rows in (en, ru)]
-    return _choose(mask, samples, original, readings, gaps)
+    return _choose(ink, samples, original, readings, gaps)

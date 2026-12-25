@@ -99,6 +99,24 @@ class LabelTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows system fonts")
 class GlyphTests(unittest.TestCase):
+    def test_antialiased_labels_on_both_backgrounds(self):
+        # Render independently of the verifier's native-size font masks.
+        cases = [
+            ("G5", "arial", ""), ("V6", "segoeui", ""), ("Юля", "arialbd", ""),
+            ("39%", "georgia", "390/0"), ("Лиза", "segoeui", "лиза"),
+            ("Маша", "arial", "Mama"), ("07", "arial", "07"), ("88", "arial", "88"),
+        ]
+        for expected, face, reading in cases:
+            font = ImageFont.truetype(face + ".ttf", 78)
+            for bg, fg in [("#141724", "#def7c3"), ("#eee7dd", "#142031")]:
+                with self.subTest(text=expected, face=face, bg=bg):
+                    image = Image.new("RGB", (432, 192), bg)
+                    ImageDraw.Draw(image).text((40, 16), expected, font=font, fill=fg)
+                    image = image.resize((144, 64), Image.Resampling.LANCZOS)
+                    rows = [[word(reading)]] if reading else []
+                    lines = [reading] if reading else []
+                    self.assertEqual(verify_label(image, lines, rows, rows), expected)
+
     def test_isolated_label_can_recover_when_both_engines_miss(self):
         for text in ("D7", "Q8", "Имя", "Нет", "9/12"):
             with self.subTest(text=text):

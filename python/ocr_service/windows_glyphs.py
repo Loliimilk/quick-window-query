@@ -9,11 +9,15 @@ from statistics import median
 from PIL import Image, ImageChops, ImageFont
 
 
-def _ink(image):
+def _contrast(image):
     gray = image.convert("L")
     background = int(median(gray.getpixel((x, y)) for x in (0, gray.width - 1)
                             for y in (0, gray.height - 1)))
-    contrast = ImageChops.difference(gray, Image.new("L", gray.size, background))
+    return ImageChops.difference(gray, Image.new("L", gray.size, background))
+
+
+def _ink(image):
+    contrast = _contrast(image)
     peak = contrast.getextrema()[1]
     return contrast.point(lambda value: 255 if peak and value >= peak / 2 else 0)
 
@@ -47,14 +51,13 @@ def _fonts():
     return fonts
 
 
-def _render_mask(text, font):
+def _render_ink(text, font):
     bitmap = font.getmask(text, mode="L")
-    mask = Image.frombytes("L", bitmap.size, bytes(bitmap))
-    return mask.point([0] * 128 + [255] * 128)
+    return Image.frombytes("L", bitmap.size, bytes(bitmap))
 
 
 def _render(text, font):
-    return _normalize(_render_mask(text, font))
+    return _normalize(_render_ink(text, font).point([0] * 128 + [255] * 128))
 
 
 @lru_cache(maxsize=2)
