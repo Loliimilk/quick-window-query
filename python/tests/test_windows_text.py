@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 from python.ocr_service.ocr_server import WindowsReader, prepare_windows_frame, resolve_frame
 from python.ocr_service.windows_glyphs import missed_edge
 from python.ocr_service.windows_labels import (
-    _alternative_boxes, _letter_boxes, _resolve_code, _segmentations, _select_outline, _select_text,
+    _alternative_boxes, _letter_boxes, _prefer_word, _resolve_code, _segmentations, _select_outline, _select_text,
     verify_label,
 )
 from python.ocr_service.windows_text import merge_readings
@@ -30,6 +30,19 @@ def label(text):
 
 
 class LabelRankingTests(unittest.TestCase):
+    def test_hybrid_digit_needs_more_support_than_a_known_word(self):
+        readings = ["K0T", "кот"]
+        scores = {"К0т": 0.07, "Кот": 0.09, "кот": 0.24}
+        self.assertEqual(_prefer_word("К0т", scores, readings, {"кот"}), "Кот")
+        # A word must be supported by both the dictionary and the image.
+        self.assertEqual(_prefer_word("К0т", scores, readings, set()), "К0т")
+        self.assertEqual(_prefer_word("К0т", {**scores, "Кот": 0.3}, readings, {"кот"}), "К0т")
+
+    def test_preserve_codes_that_are_not_ocr_hybrids(self):
+        scores = {"B0": 0.07, "Bo": 0.10}
+        for readings in (["B0", "Бо"], ["Bo", "Бо"], ["Bo", "В1"]):
+            self.assertEqual(_prefer_word("B0", scores, readings, {"bo"}), "B0")
+
     def test_native_word_does_not_gain_an_unsupported_digit(self):
         scores = {"Зима": 0.13, "3има": 0.08}
         costs = {"Зима": 74, "3има": 95}
@@ -166,6 +179,16 @@ class LabelTests(unittest.IsolatedAsyncioTestCase):
 
 @unittest.skipUnless(os.name == "nt", "Requires Windows system fonts")
 class GlyphTests(unittest.TestCase):
+    def test_light_italic_labels_with_bright_antialiased_edges(self):
+        for face, text in [("ariali", "32%"), ("calibrii", "6.5")]:
+            with self.subTest(face=face, text=text):
+                image = Image.new("L", (432, 192))
+                font = ImageFont.truetype(face + ".ttf", 72)
+                ImageDraw.Draw(image).text((40, 16), text, font=font, fill=255)
+                image = image.resize((144, 64), Image.Resampling.LANCZOS)
+                image = image.point(lambda value: round(255 * (value / 255) ** 0.5))
+                self.assertEqual(verify_label(image, [], [], []), text)
+
     def test_isolated_code_requires_visually_equivalent_readings(self):
         self.assertEqual(_resolve_code("К91", ["K91", "К91"]), "K91")
         self.assertEqual(_resolve_code("К91", ["К91", "К91"]), "К91")

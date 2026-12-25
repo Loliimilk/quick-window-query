@@ -209,7 +209,24 @@ def _score_words(ink, faces, texts, original, boxes=None, light_text=False):
     return scores
 
 
-def _choose(ink, samples, original, readings, gaps, light_text):
+def _prefer_word(selected, scores, readings, known):
+    # A hybrid of two OCR readings can invent digits inside a word.
+    # Require the dictionary spelling to fit the pixels in its own case.
+    if (not selected or not known or selected in readings or not selected.isalnum()
+            or selected.isdigit() or scores.get(selected, 1) <= _NEAR_MATCH):
+        return selected
+    digits = [(i, c) for i, c in enumerate(selected) if c.isdigit()]
+    if not digits or not any(len(r) == len(selected) and all(r[i] == c for i, c in digits) for r in readings):
+        return selected
+    alternatives = [
+        word for word, score in scores.items()
+        if score <= 0.12 and word.casefold() in known and len(word) == len(selected)
+        and all(a.isdigit() or a.casefold() == b.casefold() for a, b in zip(selected, word))
+    ]
+    return min(alternatives, key=scores.get, default=selected)
+
+
+def _choose(ink, samples, original, readings, gaps, light_text, known):
     faces, texts, leaders = _candidates(_proposals(samples), original, readings, gaps)
     scores = _score_words(ink, faces, texts, original)
     selected = _select_text(scores, original, readings, leaders)
@@ -217,7 +234,8 @@ def _choose(ink, samples, original, readings, gaps, light_text):
         corroborated = selected in readings and leaders == {selected.replace(" ", "").casefold()}
         if scores[selected] <= _NEAR_MATCH or corroborated:
             return selected
-    return _verify_outlines(ink, light_text, original, readings, selected)
+    selected = _verify_outlines(ink, light_text, original, readings, selected)
+    return _prefer_word(selected, scores, readings, known)
 
 
 def _select_text(scores, original, readings, leaders):
@@ -421,16 +439,20 @@ def _outline_distance(sample, font, text):
     return (mean + 0.25 * peak) / 255 + 0.15 * aspect
 
 
+def _linear_ink(ink):
+    # Gamma brightens antialiased edges of light text on dark backgrounds.
+    # After restoring coverage, recalculate the bounds used to fit the font.
+    corrected = ink.point(_LINEAR)
+    box = corrected.point(_THRESHOLDS[1]).getbbox()
+    return corrected.crop(box) if box else ink
+
+
 def _verify_outlines(ink, light_text, original, readings, selected):
     costs, fonts = _outline_candidates(ink, (selected, original, *readings))
     if not costs:
         return selected
-    # Light text on dark backgrounds has brighter edges after gamma correction.
     if light_text:
-        ink = ink.point(_LINEAR)
-        if not (box := ink.point(_THRESHOLDS[1]).getbbox()):
-            return selected
-        ink = ink.crop(box)
+        ink = _linear_ink(ink)
     sample = ink.resize((max(2, round(16 * ink.width / ink.height)), 16), Image.Resampling.BILINEAR)
     scores = {word: min(_outline_distance(sample, font, word) for font in choices)
               for word, choices in fonts.items()}
@@ -512,19 +534,26 @@ def _fallback_guesses(ink, primary):
                     yield cost, _with_spaces(word, gaps), font
 
 
-def _fallback(ink, boxes, original, readings, light_text):
+def _fallback(ink, boxes, original, readings, light_text, known):
     guesses = _fallback_guesses(ink, boxes)
     kerned = any(a[2] > b[0] for a, b in zip(boxes, boxes[1:]))
     faces, texts, leaders = _candidates(guesses, original, readings, set())
     texts = texts[:_MAX_OUTLINE_WORDS]
     scores = _score_words(ink, faces, texts, original, boxes if kerned else None, light_text)
     selected = _select_text(scores, original, readings, leaders)
+    if not selected and light_text and scores:
+        # Keep the better fit of each spelling. Gamma correction must not
+        # discard a near tie on the original pixels.
+        corrected = _score_words(_linear_ink(ink), faces, texts, original)
+        for word, score in corrected.items():
+            scores[word] = min(score, scores.get(word, 1))
+        selected = _select_text(scores, original, readings, leaders)
     # A fallback fit alone shouldn't change the case of a plausible
     # reading shared by both engines.
     if (selected and readings[0] == readings[1] == original
             and selected.casefold() == original.casefold() and scores.get(original, 1) <= 0.18):
         return original
-    return selected
+    return _prefer_word(selected, scores, readings, known)
 
 
 def _resolve_code(choice, readings):
@@ -566,13 +595,15 @@ def verify_label(image, lines, en, ru):
         return None
     original = lines[0] if lines else ""
     readings = [" ".join(w["text"] for row in rows for w in row) for rows in (en, ru)]
+    known = {text.casefold() for rows, text in zip((en, ru), readings)
+             if text.isalpha() and rows[0][0].get("known")}
     gray = image.convert("L")
     light_text = gray.getpixel((0, 0)) < sum(gray.getextrema()) / 2
     if len(boxes) < 2:
         choice = _verify_outlines(ink, light_text, original, readings, None)
     else:
         samples, gaps = _samples(ink, boxes)
-        choice = _choose(ink, samples, original, readings, gaps, light_text)
+        choice = _choose(ink, samples, original, readings, gaps, light_text, known)
     if not choice:
-        choice = _fallback(ink, boxes, original, readings, light_text)
+        choice = _fallback(ink, boxes, original, readings, light_text, known)
     return _resolve_code(choice, readings)
