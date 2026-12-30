@@ -16,10 +16,11 @@ MAX_LINE_WIDTH = 4096
 
 
 def label_boxes(image):
-    """Return tight rows on a flat panel, or None when layout needs detection."""
+    """Find lines on horizontally uniform panels, including vertical gradients."""
     import numpy as np
 
-    background = Image.new("RGB", image.size, image.getpixel((0, 0)))
+    # Estimate each scanline separately. The opposite edge must still match.
+    background = image.crop((0, 0, 1, image.height)).resize(image.size, Image.Resampling.NEAREST)
     diff = ImageChops.difference(image, background)
     ink = np.asarray(diff.convert("L")) >= 16
     if not ink.any():

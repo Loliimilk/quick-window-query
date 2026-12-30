@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 
 MIXED_WORD = re.compile(r"[A-Za-z][А-Яа-яЁё]|[А-Яа-яЁё][A-Za-z]")
+NUMBER_GROUPS = re.compile(r"\d+(?:[.,:/-]\d+)+")
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,9 @@ def foreground(crop):
     import numpy as np
 
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    diff = cv2.absdiff(gray, int(np.median(gray[0])))
+    # Match the per-row background used to find the label. Only the full
+    # crop has a guaranteed margin, a CTC word boundary may cut a stroke.
+    diff = cv2.absdiff(gray, np.broadcast_to(gray[:, :1], gray.shape))
     return cv2.normalize(diff, None, 0, 255, cv2.NORM_MINMAX)
 
 
@@ -62,15 +65,100 @@ def isolated_symbol(crop, center):
     return crop[:, left[-1]:right[0] + 1]
 
 
+def possible_digit(g):
+    return g.char.isalpha() and g.runner_up.isdecimal() and g.runner_score >= 0.1
+
+
 def digit_candidate(glyphs):
     for i, g in enumerate(glyphs):
-        if not (g.char.isalpha() and g.runner_up.isdecimal() and g.runner_score >= 0.1):
+        if not possible_digit(g):
             continue
         left = i == 0 or glyphs[i - 1].char.isspace()
         right = i == len(glyphs) - 1 or glyphs[i + 1].char.isspace()
         if left and right and len(glyphs) > 1:
             return i
     return None
+
+
+def uncertain_span(text, glyphs):
+    """Keep neighbouring weak words together, excluding confident language context."""
+    if " " not in text or len(text) != len(glyphs):
+        return None
+
+    # Keep the whole sentence for visually ambiguous words unless both scripts
+    # have strong evidence or a letter has no majority prediction.
+    anchors = "".join(g.char for g in glyphs if g.char.isalpha() and g.confidence >= 0.9)
+    bilingual = MIXED_WORD.search(anchors)
+    start = end = None
+    conflict = False
+    for token in re.finditer(r"\S+", text):
+        word = token.group()
+        letters = glyphs[token.start():token.end()]
+        mixed = MIXED_WORD.search(word)
+        if word.isalpha() and (mixed or min(g.confidence for g in letters) < 0.8):
+            if start is None:
+                start = token.start()
+            end = token.end()
+            if (mixed and bilingual) or any(
+                g.confidence < 0.5 and MIXED_WORD.fullmatch(g.char + g.runner_up) for g in letters
+            ):
+                conflict = True
+            continue
+        if conflict:
+            break
+        start = None
+
+        for i, g in enumerate(letters):
+            if possible_digit(g):
+                number = word[:i] + g.runner_up + word[i + 1:]
+                if NUMBER_GROUPS.fullmatch(number):
+                    return token.start(), token.end(), number
+    if conflict and (start != 0 or end != len(text)):
+        return start, end, None
+    return None
+
+
+def stronger_letters(original, retry):
+    """Check alignment and require the least confident changed letter to improve."""
+    if len(original) != len(retry):
+        return False
+    changes = [(a, b) for a, b in zip(original, retry) if a.char != b.char]
+    for a, b in changes:
+        if not (a.char.isalpha() and b.char.isalpha()):
+            return False
+        if b.char not in (a.runner_up, a.third) and not (a.confidence < 0.5 and b.confidence >= 0.9):
+            return False
+    return bool(changes) and min(b.confidence for _, b in changes) > min(a.confidence for a, _ in changes)
+
+
+def read_span(crop, glyphs, span, recognize):
+    start, end, number = span
+    left = glyphs[start - 1].center if start else 0
+    right = glyphs[end].center if end < len(glyphs) else crop.shape[1]
+    if not 0 <= left < right <= crop.shape[1]:
+        return glyphs
+    window = crop[:, left:right]
+    if number is None:
+        import cv2
+
+        ink = foreground(crop)[:, left:right]
+        _, mask = cv2.threshold(ink, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        window = cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
+    retry = recognize(window)
+    if len(retry) != end - start:
+        return glyphs
+    other, _ = text_and_score(retry)
+    original = glyphs[start:end]
+    if number is not None:
+        # A number must be confirmed as a whole, including every separator.
+        if other != number or any(
+            b.confidence <= a.confidence for a, b in zip(original, retry) if a.char != b.char
+        ):
+            return glyphs
+    elif MIXED_WORD.search(other) or not stronger_letters(original, retry):
+        return glyphs
+    corrected = [a if a.char == b.char else b for a, b in zip(original, retry)]
+    return [*glyphs[:start], *corrected, *glyphs[end:]]
 
 
 def retry_image(crop, glyphs, text):
@@ -105,6 +193,9 @@ def retry_image(crop, glyphs, text):
 def refine_label(crop, glyphs, recognize):
     """Spend at most one extra inference on ambiguous flat-panel labels."""
     text, score = text_and_score(glyphs)
+    span = uncertain_span(text, glyphs)
+    if span is not None:
+        return text_and_score(read_span(crop, glyphs, span, recognize))
     i = digit_candidate(glyphs)
     if i is not None:
         g = glyphs[i]
@@ -124,14 +215,9 @@ def refine_label(crop, glyphs, recognize):
         return text, max(score, confidence)
     if not other or MIXED_WORD.search(other):
         return text, score
-    if len(retry) == len(glyphs):
-        # Every changed letter must have been plausible on the original image.
-        changes = [(a, b) for a, b in zip(glyphs, retry) if a.char != b.char]
-        supported = all(a.char.isalpha() and b.char.isalpha() and b.char in (a.runner_up, a.third)
-                        for a, b in changes)
-        if supported and min(b.confidence for _, b in changes) > min(a.confidence for a, _ in changes):
-            return other, confidence
-    elif len(other) == len(text) + 1 and confidence > score:
+    if stronger_letters(glyphs, retry):
+        return other, confidence
+    if len(other) == len(text) + 1 and confidence > score:
         # Only allow a joined glyph to split if the rest of the line is unchanged.
         i = next((i for i, (a, b) in enumerate(zip(text, other)) if a != b), len(text))
         if (i < len(text) and text[i].isalpha() and other[i:i + 2].isalpha()

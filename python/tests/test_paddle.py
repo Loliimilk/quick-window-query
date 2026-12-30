@@ -60,6 +60,42 @@ class LabelDecisions(unittest.TestCase):
     def test_do_not_turn_letters_inside_codes_into_digits(self):
         letter = self.glyph("O", "0", 0.65)
         self.assertIsNone(labels.digit_candidate([self.glyph("A"), letter, self.glyph("7")]))
+        for line in ("Key AO7", "Open O2", "Port COM1:3"):
+            glyphs = [letter if ch == "O" else self.glyph(ch) for ch in line]
+            self.assertIsNone(labels.uncertain_span(line, glyphs))
+
+    def test_numeric_retry_must_agree_on_digits_and_separators(self):
+        crop = MagicMock(shape=(20, 140, 3))
+        line = "At 1O:48"
+        glyphs = list(map(self.glyph, line))
+        glyphs[line.index("O")] = self.glyph("O", "0", 0.65)
+        for alternative in ("10:48", "10:43", "10.48", "1048"):
+            retry = list(map(self.glyph, alternative))
+            retry[0] = self.glyph("1", confidence=0.4)
+            recognize = MagicMock(return_value=retry)
+            result, score = labels.refine_label(crop, glyphs, recognize)
+            self.assertEqual(result, "At 10:48" if alternative == "10:48" else line)
+            if alternative == "10:48":
+                self.assertAlmostEqual(score, 0.99)
+            recognize.assert_called_once()
+
+    def test_keep_sentence_context_for_lookalikes_in_one_script(self):
+        line = "Copy the file"
+        glyphs = list(map(self.glyph, line))
+        glyphs[0] = self.glyph("C", "С", 0.55)
+        self.assertIsNone(labels.uncertain_span(line, glyphs))
+
+    def test_isolate_mixed_word_on_either_side_of_a_language_boundary(self):
+        for line in ("Окнo Editor", "Editor Окнo"):
+            glyphs = list(map(self.glyph, line))
+            start = line.index("О")
+            glyphs[start + 3] = self.glyph("o", "о", 0.72)
+            self.assertEqual(labels.uncertain_span(line, glyphs), (start, start + 4, None))
+
+    def test_uncertain_retry_cannot_overwrite_a_confident_word_or_punctuation(self):
+        self.assertFalse(labels.stronger_letters([self.glyph("L")], [self.glyph("Л")]))
+        self.assertFalse(labels.stronger_letters([self.glyph(" ", "C", 0.3)], [self.glyph("C")]))
+        self.assertFalse(labels.stronger_letters([self.glyph("Z", "3", 0.3)], [self.glyph("Я", "", 0.6)]))
 
     def test_isolated_reading_must_confirm_the_alternative(self):
         glyphs = [self.glyph("B", "8", 0.65), self.glyph(" "), self.glyph("A")]

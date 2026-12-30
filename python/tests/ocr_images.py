@@ -11,6 +11,7 @@ import httpx
 from PIL import Image, ImageDraw
 
 from python.ocr_service import ocr_server as service
+from python.ocr_service.paddle_labels import isolated_symbol
 
 
 FIXTURES = Path(__file__).with_name("ocr")
@@ -31,10 +32,27 @@ PADDLE_LABELS = {
     "outline-low-confidence": ["Рывок"],
     "outline-mixed": ["Кислород"],
     "outline-initial": ["Сигнал"],
+    "numeric-groups": ["Погода в 07:25"],
+    "mixed-label": ["Фото с iPhone"],
+    "mixed-italic": ["Чат в Discord"],
+    "mixed-word": ["Открыть в Chrome"],
+    "gradient-contrast": ["Враг замечен"],
+    "gradient-overlap": ["Удар в спину"],
+    "gradient-cropped": ["Южный склон"],
 }
 
 
 class OCRImages(unittest.IsolatedAsyncioTestCase):
+    def test_isolate_symbol_between_spaces_on_a_vertical_gradient(self):
+        import numpy as np
+
+        crop = np.zeros((20, 45, 3), dtype=np.uint8)
+        crop[:] = np.arange(20)[:, None, None] * 6
+        crop[3:17, 18:25] = 220
+        symbol = isolated_symbol(crop, 21)
+        self.assertIsNotNone(symbol)
+        np.testing.assert_array_equal(symbol, crop[:, 17:26])
+
     async def test_png_to_ordered_lines(self):
         app = service.app
         await self.enterAsyncContext(service.lifespan(app))
