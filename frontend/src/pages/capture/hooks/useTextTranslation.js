@@ -4,11 +4,11 @@ import { cachedTranslation, cancelSuperseded, requestTranslation } from '../tran
 
 const OCR_SETTLE_MS = 1200
 
-export default function useTextTranslation({ text, model, targetLanguage, style }) {
+export default function useTextTranslation({ text, model, targetLanguage, sourceLanguage, style, onTranslated }) {
   const { t } = useTranslation()
   const [stableText, setStableText] = useState('')
   const [response, setResponse] = useState(null)
-  const key = text.trim() ? JSON.stringify([targetLanguage, model, style, text]) : null
+  const key = text.trim() ? JSON.stringify([targetLanguage, model, style, text, sourceLanguage]) : null
   const current = response?.key === key ? response : cachedTranslation(key)
 
   useEffect(() => {
@@ -23,12 +23,16 @@ export default function useTextTranslation({ text, model, targetLanguage, style 
 
     let subscribed = true
     requestTranslation(key, {
-      text, model, target_language: targetLanguage, translation_style: style
+      text, model, source_language: sourceLanguage, target_language: targetLanguage, translation_style: style
     }).then(entry => {
-      if (subscribed) setResponse(entry)
+      if (!subscribed) return
+      setResponse(entry)
+      if (entry.translation) onTranslated?.(text, {
+        source: sourceLanguage, target: targetLanguage, translation: entry.translation
+      })
     })
     return () => { subscribed = false }
-  }, [key, stableText, text, model, targetLanguage, style, current])
+  }, [key, stableText, text, model, targetLanguage, sourceLanguage, style, current, onTranslated])
 
   return {
     isTranslating: Boolean(key && !current),

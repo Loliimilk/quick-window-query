@@ -1,5 +1,5 @@
 .default-text {
-  margin: 12px 25px 25px;
+  margin: 12px var(--ocr-inset) 25px;
   color: var(--capture-ink);
   font-family: 'Montserrat', 'Inter', sans-serif;
   font-size: 1.2rem;

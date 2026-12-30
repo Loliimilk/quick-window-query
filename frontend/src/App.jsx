@@ -38,6 +38,7 @@ export default function App() {
   const { tab, Page, noteId, openTab, loadError } = usePageNavigation()
   const captureSync = useCaptureIntervalSync()
   const notebook = useNotes()
+  const [quickDraft, setQuickDraft] = useState(null)
   const [translationStyle, setTranslationStyle] = useState('auto')
   const [layoutDraft, setLayoutDraft] = useState(null)
 
@@ -54,6 +55,8 @@ export default function App() {
         {tab === 'logo' && (
           <Page
             onAddPhraseToNotes={addPhraseToNotes}
+            quickDraft={quickDraft}
+            onQuickDraft={setQuickDraft}
             translationStyle={translationStyle}
             onStyleChange={setTranslationStyle}
           />

@@ -44,7 +44,7 @@ let captureSettingsSyncQueue = Promise.resolve()
 let captureSettingsRevision = 0
 
 const allowedValues = {
-  translationMode: ['llm'],
+  translationMode: ['llm', 'translator'],
   localLlmModel: localLlmModels.map(model => model.value)
 }
 

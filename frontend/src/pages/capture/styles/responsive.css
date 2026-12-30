@@ -49,11 +49,12 @@
 
   .capture-reading {
     max-width: none;
+    --ocr-inset: 14px;
+    --ocr-border: 2px;
   }
 
   .ocr-text {
     min-height: 0;
-    border-width: 2px;
     border-radius: 16px;
   }
 
@@ -75,11 +76,11 @@
 
   .ocr-toolbar {
     gap: 8px;
-    padding: 10px 10px 0;
+    padding-top: 10px;
   }
 
   .default-text {
-    margin: 10px 14px 16px;
+    margin: 10px var(--ocr-inset) 16px;
     font-size: 1rem;
     line-height: 1.65;
   }
@@ -138,8 +139,6 @@
 @media (max-width: 360px) {
   .ocr-toolbar {
     gap: 6px;
-    padding-right: 8px;
-    padding-left: 8px;
   }
 
   .capture-button {
@@ -157,8 +156,6 @@
   }
 
   .default-text {
-    margin-right: 10px;
-    margin-left: 10px;
     font-size: 0.95rem;
   }
 

@@ -6,14 +6,14 @@
   width: 100%;
   min-width: 0;
   min-height: 54px;
-  padding: 12px 14px 0;
+  padding: 12px var(--ocr-inset) 0;
   box-sizing: border-box;
 }
 
 .language-switch {
   position: relative;
   display: inline-block;
-  width: 56px;
+  width: 68px;
   height: 24px;
   margin: 0;
   vertical-align: middle;
@@ -32,6 +32,7 @@
   inset: 0;
   display: grid;
   grid-template-columns: 1fr 1fr;
+  padding-inline: 2px;
   overflow: hidden;
   cursor: pointer;
   background: #e7e4e1;
@@ -46,7 +47,7 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 25px;
+  width: calc(50% - 2px);
   height: 18px;
   background: var(--capture-active);
   border-radius: 9px;
@@ -55,7 +56,7 @@
 }
 
 .language-switch input:checked + .language-slider::before {
-  transform: translateX(27px);
+  transform: translateX(100%);
 }
 
 .language-option {
@@ -66,7 +67,7 @@
   justify-content: center;
   color: #777;
   font-family: var(--font-ui);
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.1px;
@@ -97,7 +98,7 @@
 }
 
 .language-switch input:checked + .language-slider:active::before {
-  transform: translateX(27px) scale(0.94);
+  transform: translateX(100%) scale(0.94);
 }
 
 .capture-button {
@@ -117,7 +118,6 @@
   background: var(--capture-paper);
   border: 1px solid rgba(138, 93, 72, 0.16);
   border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
   cursor: pointer;
   white-space: nowrap;
   -webkit-tap-highlight-color: transparent;
@@ -143,7 +143,7 @@
 }
 
 .capture-button:focus-visible {
-  box-shadow: 0 0 0 3px rgba(241, 163, 163, 0.18), 0 4px 12px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 0 0 3px rgba(241, 163, 163, 0.18);
 }
 
 .capture-button.is-capturing {
