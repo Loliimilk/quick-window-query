@@ -17,10 +17,12 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from fastapi.responses import JSONResponse
 
 if __package__:
+    from .paddle_reader import PaddleReader
     from .windows_glyphs import missed_edge
     from .windows_labels import label_fonts, verify_label
     from .windows_text import merge_readings
 else:
+    from paddle_reader import PaddleReader
     from windows_glyphs import missed_edge
     from windows_labels import label_fonts, verify_label
     from windows_text import merge_readings
@@ -174,7 +176,18 @@ def prepare_windows_frame(packet):
 
 
 async def create_reader(worker):
-    if os.name == "nt" and os.getenv("QWQ_OCR_ENGINE") != "easyocr":
+    engine = os.getenv("QWQ_OCR_ENGINE", "auto").strip().lower() or "auto"
+    if engine not in {"auto", "paddle", "windows", "easyocr"}:
+        raise ValueError(f"Unknown QWQ_OCR_ENGINE: {engine}")
+    loop = asyncio.get_running_loop()
+    if engine in {"auto", "paddle"}:
+        try:
+            return await loop.run_in_executor(worker, PaddleReader)
+        except Exception:
+            if engine == "paddle":
+                raise
+            logger.warning("PaddleOCR unavailable, trying system fallback", exc_info=True)
+    if engine == "windows" or (engine == "auto" and os.name == "nt"):
         reader = WindowsReader()
         # Prepare templates alongside WinRT startup, outside the first frame's deadline.
         fonts = asyncio.get_running_loop().run_in_executor(worker, label_fonts)
@@ -187,8 +200,10 @@ async def create_reader(worker):
             raise
         except (OSError, RuntimeError, ValueError, asyncio.TimeoutError):
             await reader.close()
+            if engine == "windows":
+                raise
             logger.warning("Windows OCR unavailable, using EasyOCR", exc_info=True)
-    return await asyncio.get_running_loop().run_in_executor(worker, create_easyocr_reader)
+    return await loop.run_in_executor(worker, create_easyocr_reader)
 
 
 def create_easyocr_reader():
@@ -214,7 +229,7 @@ async def load_reader(app: FastAPI):
     try:
         app.state.reader = await create_reader(app.state.worker)
         app.state.reader_error = None
-        print("[OCR] Model ready; waiting for PNG frames.", flush=True)
+        print(f"[OCR] {type(app.state.reader).__name__} ready; waiting for PNG frames.", flush=True)
     except Exception as error:
         app.state.reader_error = str(error)
         print(f"[OCR] Model failed to load: {error}", flush=True)
@@ -262,6 +277,9 @@ async def health():
 
 
 def recognize(reader, packet: bytes) -> list[str]:
+    if isinstance(reader, PaddleReader):
+        return reading_order(reader.read(packet))
+
     import numpy as np
 
     with Image.open(BytesIO(packet)) as image:
@@ -407,7 +425,11 @@ async def receive(request: Request):
             frame = await loop.run_in_executor(app.state.worker, prepare_windows_frame, packet)
             results = await reader.read(frame)
         else:
-            results = await loop.run_in_executor(app.state.worker, recognize, reader, packet)
+            try:
+                results = await loop.run_in_executor(app.state.worker, recognize, reader, packet)
+            except Exception as error:
+                logger.exception("OCR failed to process frame")
+                raise HTTPException(503, "OCR could not process frame") from error
     text = " ".join(results)
     summary = text if len(text) <= 1000 else text[:1000] + "…"
     print(

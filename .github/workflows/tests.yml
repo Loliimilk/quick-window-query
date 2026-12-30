@@ -89,7 +89,11 @@ jobs:
           PYTHONUTF8: '1'
 
   ocr:
-    name: OCR images (EasyOCR, CPU)
+    name: OCR images (${{ matrix.engine }}, CPU)
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [paddle, easyocr]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -102,13 +106,24 @@ jobs:
           cache: pip
           cache-dependency-path: |
             python/tests/requirements-api.txt
+            python/ocr_service/requirements.txt
             .github/workflows/tests.yml
-      - run: python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
-      - run: python -m pip install -r python/tests/requirements-api.txt easyocr==1.7.2
+      - if: matrix.engine == 'easyocr'
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1 torchvision==0.24.1
+          python -m pip install -r python/tests/requirements-api.txt easyocr==1.7.2
+      - if: matrix.engine == 'paddle'
+        run: python -m pip install -r python/tests/requirements-api.txt -r python/ocr_service/requirements.txt
       - uses: actions/cache@v5
+        if: matrix.engine == 'easyocr'
         with:
           path: ~/.EasyOCR/model
           key: easyocr-1.7.2-craft-en-ru
+      - uses: actions/cache@v5
+        if: matrix.engine == 'paddle'
+        with:
+          path: models/ocr
+          key: paddle-${{ hashFiles('python/ocr_service/paddle_models.py') }}
       - run: python -m unittest python.tests.ocr_images -v
         env:
-          QWQ_OCR_ENGINE: easyocr
+          QWQ_OCR_ENGINE: ${{ matrix.engine }}
